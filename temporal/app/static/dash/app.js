@@ -47,9 +47,9 @@ const App = {
   session: null,    // the last payload of the open play session, for Model and Settings
   onSession: [],    // called with each new payload
 };
-const RESEARCH = new Set(["results", "model", "settings"]);
+const RESEARCH = new Set(["data", "results", "model", "settings"]);
 const TITLES = { overview: "Overview", play: "Task", about: "Data & consent", generate: "Simulations",
-                 results: "Results", model: "Fit", settings: "Task configuration", locked: "Restricted" };
+                 data: "Data", results: "Results", model: "Fit", settings: "Task configuration", locked: "Restricted" };
 
 function route() {
   const [name, anchor] = location.hash.replace(/^#\/?/, "").split("/");

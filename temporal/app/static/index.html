@@ -30,6 +30,7 @@
     </div>
     <div class="nav-group" id="nav-research" hidden>
       <h2>Research</h2>
+      <a class="nav-item" href="#/data" data-view="data" title="Data"><span data-icon="database"></span><span class="nav-label">Data</span></a>
       <a class="nav-item" href="#/results" data-view="results" id="nav-results" title="Results"><span data-icon="file-directory"></span><span class="nav-label">Results</span></a>
       <a class="nav-item" href="#/model" data-view="model" title="Fit"><span data-icon="graph"></span><span class="nav-label">Fit</span></a>
       <a class="nav-item" href="#/settings" data-view="settings" title="Task configuration"><span data-icon="gear"></span><span class="nav-label">Task configuration</span></a>
@@ -252,6 +253,33 @@
       <div class="Box" id="res-list"><div class="blankslate">loading…</div></div>
     </section>
 
+    <!-- ================================================================ data -->
+    <section data-page="data" hidden>
+      <div class="page-head"><h1>Data</h1><span class="muted" id="data-range"></span><span class="spacer"></span>
+        <button class="btn btn-sm" id="data-refresh"><span data-icon="sync"></span>Refresh</button>
+        <a class="btn btn-sm" href="/api/admin/data.csv"><span data-icon="download"></span>CSV</a>
+        <a class="btn btn-sm" href="/api/admin/data.jsonl" title="The raw append-only record"><span data-icon="download"></span>Raw (JSONL)</a></div>
+      <p class="muted">Your recorded sessions, read-only: viewing this page writes nothing to the record.</p>
+      <div id="data-empty" hidden><div class="Box"><div class="blankslate"><span data-icon="database"></span>
+        <h3>No records</h3><p>Sessions started as yourself in Task are recorded here.</p></div></div></div>
+      <div id="data-body" hidden>
+        <div class="grid" id="data-stats" style="grid-template-columns:repeat(auto-fit,minmax(150px,1fr))"></div>
+        <div class="Box" style="margin-top:16px">
+          <div class="Box-header"><h3>Sessions</h3><span class="spacer"></span><span class="muted" style="font-size:12px">Select a row to filter the log</span></div>
+          <div style="overflow-x:auto"><table class="data" id="data-sessions"></table></div>
+        </div>
+        <div class="Box">
+          <div class="Box-header"><h3>Event log</h3><span class="muted" id="data-filter"></span><span class="spacer"></span>
+            <select class="form-control" id="data-kind" style="height:28px;font-size:12px">
+              <option value="">All events</option><option>Answered</option><option>Skipped</option>
+              <option>Start decision</option><option>Redo decision</option><option>Set started</option>
+              <option>End of set</option><option>Left</option><option>Session opened</option><option>Controller update</option></select>
+            <button class="btn btn-sm" id="data-clear" hidden>Show all sessions</button></div>
+          <div style="overflow-x:auto;max-height:640px;overflow-y:auto"><table class="data" id="data-rows"></table></div>
+        </div>
+      </div>
+    </section>
+
     <!-- ================================================================ model -->
     <section data-page="model" hidden>
       <div class="page-head"><h1>Fit</h1><span class="spacer"></span>
@@ -336,5 +364,6 @@
 <script src="/static/dash/app.js"></script>
 <script src="/static/dash/play.js"></script>
 <script src="/static/dash/runs.js"></script>
+<script src="/static/dash/data.js"></script>
 </body>
 </html>

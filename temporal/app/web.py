@@ -41,6 +41,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
 from ..model.persistence import attempts_to_frame
+from . import record
 from .live import model_view, question_view
 from .session import DEFAULTS, LEVERS, MIN_FIT_ROWS, Session, fit_summary
 from .store import DATA_DIR as DESKTOP_DATA_DIR
@@ -458,7 +459,34 @@ def me(request: Request):
 # Cloudflare Access guards this path: reaching it means the sign-in worked.
 @api.get("/admin/login")
 def login():
-    return RedirectResponse("/#/runs")
+    return RedirectResponse("/#/data")
+
+
+# The signed-in researcher's own record, read-only and human-readable (record.py): opening
+# it starts no session and writes nothing.
+def own_record(request):
+    return record.load(DATA_DIR / require_researcher(request) / "decisions.jsonl")
+
+
+@api.get("/api/admin/data")
+def data(request: Request):
+    events = own_record(request)
+    return {"summary": record.summary(events), "sessions": record.sessions(events),
+            "rows": record.rows(events)[::-1][:2000]}
+
+
+@api.get("/api/admin/data.csv")
+def data_csv(request: Request):
+    return Response(record.to_csv(own_record(request)), media_type="text/csv",
+                    headers={"Content-Disposition": 'attachment; filename="record.csv"'})
+
+
+@api.get("/api/admin/data.jsonl")
+def data_jsonl(request: Request):
+    path = DATA_DIR / require_researcher(request) / "decisions.jsonl"
+    body = path.read_bytes() if path.exists() else b""
+    return Response(body, media_type="application/x-ndjson",
+                    headers={"Content-Disposition": 'attachment; filename="decisions.jsonl"'})
 
 
 # The taskboard, for researchers only. Writes must be JSON from this site's own pages,
