@@ -3,7 +3,7 @@
 Lockout: a run in which the person almost never starts again, defined before the run as
 P(start next set) < 0.10 over the start decisions recorded in the run (300 ticks). The
 task of task_choice (question-type task, skips on, one setting held for each run, review
-0.25, skipped questions dropped, no controller). Current model (V4): gamma 0.9,
+0.25, skipped questions dropped, no controller). Current model (V5): gamma 0.9,
 ACHIEVEMENT_SCALE 4, continuing bootstrap, T_DUR 7.0 s. Four effort-averse people, targets 75, 60 and 45%,
 feedback shown and hidden, 64 seeds paired across feedback (4000-4063).
 

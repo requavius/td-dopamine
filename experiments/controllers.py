@@ -3,7 +3,7 @@
 The 32 simulated people of the 4 x 4 grid of f, k in {0.2, 0.6, 1.0, 1.5}, 2 seeds each,
 question-type task, skips on, 300 ticks (a tick is a start decision in a session, or a
 chance to come back while away; a person who stops more gives fewer decisions), true f and
-k hidden from every planner. Current model (V4): gamma 0.9, ACHIEVEMENT_SCALE 4,
+k hidden from every planner. Current model (V5): gamma 0.9, ACHIEVEMENT_SCALE 4,
 continuing bootstrap, T_DUR 7.0 s.
 
 Arms:

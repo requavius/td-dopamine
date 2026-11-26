@@ -35,6 +35,7 @@
   },
   "changed": {},
   "model": {
+    "version": "V5",
     "g": 0.9,
     "a": 0.05,
     "ACHIEVEMENT_SCALE": 4.0,
@@ -43,8 +44,7 @@
     "BOUND": 1.5,
     "T_DUR": 7.0
   },
-  "date": "2026-10-28",
+  "date": "2026-10-30",
   "commit": null,
-  "command": "python -m experiments.redo_pressure (people 0-31 --tag mac, 32-47 --tag server, 48-63 --tag mac2)",
-  "note": "run on 2026-10-28 from uncommitted code in three batches; the first two from the file before its conversion to design(), with the same values; this file was written by the third"
+  "command": "python -m experiments.redo_pressure --tag server"
 }

@@ -1,7 +1,7 @@
 """Two checks on value: how often the carried error hits DELTA_CLIP, and what the
 continuing bootstrap does to value's size and spread.
 
-Question-type task (`controller.run`), skips on, no controller. Current model (V4):
+Question-type task (`controller.run`), skips on, no controller. Current model (V5):
 gamma 0.9, ACHIEVEMENT_SCALE 4, continuing bootstrap, T_DUR 7.0 s.
 
     clip       four people, f, k = 0.8/0.8, 1.2/0.4, 0.6/1.2, 1.2/1.2, 2 seeds, 300 start

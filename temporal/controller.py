@@ -40,6 +40,9 @@ class Environment:
     show_score: bool = True  # hidden, only right and wrong are seen: the reward is accuracy
     forced: bool = False     # with redo prompts off, every seen miss is redone, undecided
     end_feedback: bool = False  # an end-of-set redo's outcome is shown, and lands
+    # Whether the person can give up on a question (the Skip button). None leaves it as it
+    # is, so the settings that predate it change nothing.
+    skips: bool | None = None
 
     @property
     def review_mode(self):
@@ -57,7 +60,8 @@ class Environment:
                 + (", misses repeated" if self.forced else "")
                 + (f", {self.stage_amt} per set" if self.stage_amt != 4 else "")
                 + ("" if self.show_score else ", score hidden")
-                + (", their outcomes shown" if self.end_feedback else ""))
+                + (", their outcomes shown" if self.end_feedback else "")
+                + (", no skipping" if self.skips is False else ""))
 
     @property
     def redo_deadline(self):
@@ -132,9 +136,10 @@ def estimate(state, previous=None):
     return est
 
 
-# (patience, note): how quickly this person gives up, with f and k as estimated.
-def estimate_patience(state, f, k):
-    attempts = attempts_to_frame(state.persistence) # every question worked on
+# (patience, note): how quickly this person gives up, with f and k as estimated. `g` is
+# the discount a question's worth waits under when feedback is hidden (since V5).
+def estimate_patience(state, f, k, g=0.9):
+    attempts = attempts_to_frame(state.persistence, g) # every question worked on
     gave_up = int(attempts["skipped"].sum()) if len(attempts) else 0
     if gave_up == 0:
         return PATIENCE, f"patience {PATIENCE:.0f}s default (nothing given up on yet)"
@@ -156,7 +161,8 @@ def fork(state, params, env):
                                            persistence=[]))
     sim = Simulation(params, review_mode=env.review_mode, review_rate=env.review_rate,
                      target_p=env.target_p, feedback=env.feedback,
-                     skips=True, return_skipped=env.return_skipped, end_redos=env.end_redos,
+                     skips=env.skips is not False, return_skipped=env.return_skipped,
+                     end_redos=env.end_redos,
                      redo_deadline=env.redo_deadline, show_score=env.show_score,
                      end_feedback=env.end_feedback)
     sim.state = st
@@ -172,6 +178,8 @@ def apply(sim, env):
     sim.redo_deadline = env.redo_deadline
     sim.show_score, sim.end_feedback = env.show_score, env.end_feedback
     sim.state.stage_amt = env.stage_amt  # from the next set: apply runs between sets
+    if env.skips is not None:
+        sim.skips = env.skips
 
 
 # Total reward earned over `horizon` ticks in `env`. Time away counts against it.

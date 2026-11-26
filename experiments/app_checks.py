@@ -1,7 +1,7 @@
 """Three checks on what the app's controller (controller.AppController) relies on.
 
 Question-type task (`controller.run`), skips on, no controller unless said. Current model
-(V4): γ 0.9, BOUND 1.5, SIGMA 0.7, ACHIEVEMENT_SCALE 4, continuing bootstrap, T_DUR 7.0 s.
+(V5): γ 0.9, BOUND 1.5, SIGMA 0.7, ACHIEVEMENT_SCALE 4, continuing bootstrap, T_DUR 7.0 s.
 
     fit    the closed-form fit (inference.fit_closed_form) against pyddm's
            (inference.fit with T0), on records with no countdown. Four people, f, k =

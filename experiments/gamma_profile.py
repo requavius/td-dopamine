@@ -136,7 +136,11 @@ class GridShadow(Simulation):
     # own γ and the app's α, paid the achievement reward as the app would compute it.
     def _extra_question(self, item, set_delta):
         p_item = success_prob(self.state, item)
-        landed = super()._extra_question(item, set_delta)
+        self._at_end = True
+        try:
+            landed = super()._extra_question(item, set_delta)
+        finally:
+            self._at_end = False
         if landed:
             n = self.state.stage_amt
             reward = landed if self.reward == "achievement" else ACHIEVEMENT_SCALE * (1.0 - p_item) / n
@@ -146,6 +150,21 @@ class GridShadow(Simulation):
                                                 n - 1, reward))
                 sh["theta"], self.state.theta = self.state.theta, own
         return landed
+
+    # Every question worked on records its carried error under each grid γ, `delta_by_g`,
+    # as start and redo records carry their value: mid-set the error from the slot just
+    # left (none at the first slot), on the end-of-set screen the set's error so far.
+    _at_end = False
+
+    def _gives_up(self, item, p_true, review, lands_in=0):
+        if self._at_end:
+            carried = {g: float(sum(sh["deltas"])) for g, sh in self.shadow.items()}
+        else:
+            carried = {g: (sh["deltas"][-1] if sh["deltas"] else 0.0)
+                       for g, sh in self.shadow.items()}
+        out = super()._gives_up(item, p_true, review, lands_in)
+        self.state.persistence[-1]["delta_by_g"] = carried
+        return out
 
     # An end-of-set redo: the undiscounted slot share, and each shadow's error for the set.
     def _redoes_at_end(self, item, set_delta):

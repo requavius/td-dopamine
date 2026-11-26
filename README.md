@@ -63,8 +63,8 @@ What has been shown, in simulation:
 
 - **`f` and `k` can be recovered from the decisions the app records**, and so can γ, the
   accumulator's bound and the non-decision time `T0`, all five together. Across 100
-  simulated people, each with 300 start decisions plus their redo decisions, r is 0.946 to
-  0.991 and γ is measured to about ±0.03 ("The bound can be fitted").
+  simulated people, each with 300 start decisions plus their redo decisions, r is 0.948 to
+  0.989 and γ is measured to about ±0.03 ("The bound can be fitted").
 - **Start decisions alone barely measure `k`.** A person only ever decides to start the next
   set in the middle of a session, at the same low cost, so cost hardly varies. Redo
   decisions, whose cost depends on how hard the missed question was, carry most of what
@@ -72,7 +72,7 @@ What has been shown, in simulation:
 - **A constant held at the wrong value biases the estimates.** With γ held at 0.9, a person
   whose γ is 0.7 gets `f` 62% too low, and one whose γ is 0.95 gets it 57% too high.
   Fitting γ removes this. On the same data, the app's current fit (γ and the bound pinned)
-  has `f` RMSE 0.469, against 0.062 with all five free.
+  has `f` RMSE 0.470, against 0.058 with all five free.
 - **Which reward a person values can be measured.** Comparing right answers weighted by
   difficulty against the fraction right picked the true one for 63 of 64 simulated people.
   The learning rate α is measured only loosely, to about a factor of 5.
@@ -82,12 +82,12 @@ What has been shown, in simulation:
   and more for people who discount the future steeply.
 - **Planning to measure finds `k`; keeping people in the task is what finds γ.** On 128
   people drawn over all five parameters, all five fitted, a controller that plans for
-  information about `f`, `k` and γ measures `k` to RMSE 0.20 in 300 ticks, against 0.58 for
+  information about `f`, `k` and γ measures `k` to RMSE 0.24 in 300 ticks, against 0.62 for
   one that maximizes time in the task and 0.87 at the fixed default. γ is measured only
   for people who give many start decisions, and the engagement maximizer gives twice as
   many, so across the 128 neither measures γ better ("Four controllers, all five
   parameters fitted"). When every person has γ 0.9 and `BOUND` 1.5, `InfoController`
-  measures `k` to 0.156 against 0.508 under reward planning, at no detectable cost in
+  measures `k` to 0.156 against 0.632 under reward planning, at no detectable cost in
   reward.
 
 Not yet shown: anything about a real person. The app's fit still holds γ at 0.9 and the
@@ -142,7 +142,7 @@ prediction beside each question and each start and redo decision in Task.
 | ticks in the task | the share of ticks a person spends in a session rather than away: 1 − time away |
 | λ | the share of `BOUND` a person keeps on a redo prompt under a countdown; fitted by the app |
 | score | the TD reward landed since the app was opened, as the app shows it |
-| V4 | the current model version. Earlier ones are defined in `RETIRED.md` |
+| V5 | the current model version (since 2026-10-29). Earlier ones are defined in `RETIRED.md` |
 | beyond 2 SE | the rule for every claim: a paired difference counts only if it exceeds twice its standard error |
 | claims fixed before the run | what a run was meant to show, written down before any of its results were read |
 
@@ -384,12 +384,15 @@ skip it" choice. While they work on it, the same drive runs the other way:
 
 ```
 quit drift = k · cost − f · value
-value = ACHIEVEMENT_SCALE · p(1 − p) / stage_amt + δ  what getting it right would add,
-                                                      plus the error at the slot just left
-cost  = REPEAT_COST_SCALE · min(1/p, 8)               the effort it takes
+value = γ^w · ACHIEVEMENT_SCALE · p(1 − p) / stage_amt + δ  what getting it right would add
+                                                            when it lands, plus the error
+                                                            at the slot just left
+cost  = REPEAT_COST_SCALE · min(1/p, 8)                     the effort it takes
 ```
 
-with `p` their chance on that question. The quit drift feeds an accumulator with one bound,
+with `p` their chance on that question and `w` the steps until a right answer would land as
+reward: 0 when the outcome is shown at once, and `stage_amt − 1 − s` at slot `s` of a set
+played with feedback hidden, where it lands with the score. The quit drift feeds an accumulator with one bound,
 the same `SIGMA` and `BOUND`, and no deadline. If it reaches the bound before they reach an
 answer, they give up: a skip, or leaving if they close the app on that question. The time
 to give up then has a closed form, the inverse Gaussian (Wald) distribution
@@ -408,10 +411,14 @@ to give up then has a closed form, the inverse Gaussian (Wald) distribution
   simulator, giving up on the first question of a set started cold abandons the set, and
   the person is away again.
 - **A skip is neither right nor wrong**, so it does not move the ratings.
+- **A question's worth waits for the score.** With feedback hidden, what a right answer
+  adds lands only with the end-of-set score, so it is discounted by γ for each slot until
+  then, as the start and redo decisions discount it. A question taken on the end-of-set
+  screen, after the score, has nothing left to wait for.
 - **The last question carries into this one.** `δ` is the prediction error from the slot
   just left. Seeing that you missed the last one makes giving up on this one more likely,
   and seeing that you got a hard one right makes it less likely. With feedback hidden there
-  is no error to carry, so `δ` is 0 and only `p` matters.
+  is no error to carry, so `δ` is 0 and only `p` and the wait matter.
 - **It is used for patience only.** `f` and `k` come from the other two decisions; answer and
   skip times add nothing to them ("Skips do not help estimate `f` and `k`").
 
@@ -515,6 +522,10 @@ everything else. Three fitted parameters went and none came in.
 - **Boredom is a state the model can express**: sustained `|δ| ≈ 0`. A trained person on an
   easy question has `(1 − p) → 0`, so being shown they were right confirms an expectation
   and pays nothing.
+- **Giving up follows the same timing (since V5, 2026-10-29).** Until then the give-up
+  decision counted a question's worth as landing at once whatever was shown, so hiding
+  feedback changed what a question was worth at the start and redo decisions but not while
+  the person worked on it. Every result was re-run under V5 (`RETIRED.md`, V4).
 - **What it gives up** is a person *spurred on* by a visible miss. `b_seen > 0` was the only
   way to express that sign; under pure RPE a seen miss is negative for everyone, in
   proportion to their `f` ("Known limitations").
@@ -532,8 +543,8 @@ available for comparison. `value_at_choice_point` is still `V(0)`, the state bei
 
 - **Why it matters for measurement.** `f` is identified from variation in value, and under
   the continuing bootstrap value is larger (mean 0.58 against 0.20) and varies about 1.6
-  times as much (sd 0.31 against 0.20). Measured under V4 on 2026-10-25
-  (`python -m experiments.value_checks`): f = k = 0.8, default setting, 8 seeds × 400 start
+  times as much (sd 0.31 against 0.20). Measured under V4 on 2026-10-25, and the same
+  under V5 on 2026-10-29 (`python -m experiments.value_checks`): f = k = 0.8, default setting, 8 seeds × 400 start
   decisions, the same runs with `value.CONTINUING` switched. `RETIRED.md` has the V3
   measurement and the V2 ones, which put the spread at about twice on the single-`diff`
   recovery task (sd 0.222 against 0.115), and whether the switch moved the reward
@@ -635,7 +646,7 @@ cost in directions the data has not covered yet.
 
 ### The app's controller (`AppController`, since 2026-10-29)
 
-*`python -m experiments.app_checks` · results 2026-10-29 in `results/app_checks/`*
+*`python -m experiments.app_checks` · results 2026-10-31, under V5, in `results/app_checks/`*
 
 `AppController` (`controller.py`) is `InfoController` with every setting of the app whose
 effect the model describes, and with redo prompts under a countdown read as such.
@@ -665,7 +676,8 @@ effect the model describes, and with redo prompts under a countdown read as such
   safety floor is `InfoController`'s, at both stages.
 
 Checks, without claims (conditions in the script's docstring; γ 0.9, `BOUND` 1.5,
-`ACHIEVEMENT_SCALE` 4, continuing bootstrap, `T_DUR` 7.0 s):
+`ACHIEVEMENT_SCALE` 4, continuing bootstrap, `T_DUR` 7.0 s). The fit and λ checks show
+feedback throughout, so they are the V4 numbers exactly:
 
 - **The closed-form fit is pyddm's fit, within pyddm's discretization.** On 8 simulated
   records with no countdown (4 people, 2 seeds, 150 start decisions plus redos, `T0`
@@ -676,8 +688,8 @@ Checks, without claims (conditions in the script's docstring; γ 0.9, `BOUND` 1.
   1.0, 2 seeds each, about 200 timed prompts of about 350 decisions), λ's RMSE was 0.018
   and its bias +0.010; `f`'s RMSE 0.028 and `k`'s 0.116. The fit held γ and `BOUND` at the
   truth, as the app's does.
-- **A plan takes 6 to 7 s**: 7.0 s with empty caches, then 6.8 and 6.4 s (Apple M5, after
-  80 start decisions). `InfoController` over its 96 settings took 18 s with its pyddm fit,
+- **A plan takes about 7 s**: 7.2 s with empty caches, then 6.9 and 6.6 s (Apple M5, after
+  80 start decisions, on an idle machine). `InfoController` over its 96 settings took 18 s with its pyddm fit,
   11.5 s of it the fit. In the app a fresh planning process returned the first plan in
   4.9 s.
 
@@ -998,7 +1010,7 @@ Does the fit get back the `f` and `k` a simulated person was given?
 
 #### Recovery from one person
 
-*2026-10-25 · `python -m experiments.recovery_sweep`*
+*2026-10-25, and the same under V5 on 2026-10-29 · `python -m experiments.recovery_sweep`*
 
 One simulated person on the single-`diff` task (mid cold-start cost, scheduled review). Each
 fit uses 1200 recorded decisions, split across four learners that start after 0, 200, 500
@@ -1020,7 +1032,7 @@ like the truth or its neighbour.
 
 #### The recovery pipelines
 
-*2026-10-25, seeded per grid point ·
+*2026-10-25, seeded per grid point, and the same under V5 on 2026-10-29 ·
 `python -m temporal recovery --mode MODE --reps R --out results/pipelines`*
 
 The grid, with three ways of generating the data:
@@ -1040,7 +1052,8 @@ The grid, with three ways of generating the data:
   cold-start cost, which since V4 only sets how long each stays away. It is now two learners
   pooled, a little better than `single` because it has 1400 decisions against 1200.
 - **`uncoupled` does not run the simulator**, so the recording flaw never touched it.
-  Re-run under V4, it reproduced the V3 numbers exactly.
+  Re-run under V4 and V5, it reproduced the V3 numbers exactly. The other two never hide
+  feedback while someone works on a question, so V5 left them as they were too.
 - **Which to use**: `single` (or the four-learner design above) for one real participant,
   and `uncoupled` when the experimenter controls value and cost. A single learner's value
   and cost are correlated and confined to what it happens to experience, so it recovers less
@@ -1048,30 +1061,30 @@ The grid, with three ways of generating the data:
 
 #### Prediction error is a large part of the variation in value
 
-*2026-10-25 · `python -m experiments.value_variation`*
+*2026-10-29, under V5 · `python -m experiments.value_variation`*
 
 On the question-type task the target keeps `p` away from 1, so `δ` stays alive: the carried
-error's standard deviation is 50% of value's (44% to 57%). Eight fits of 700 decisions (the
+error's standard deviation is 49% of value's (44% to 54%). Eight fits of 700 decisions (the
 four people of the persistence test × 2 seeds, settings switched by random probes) give `f`
-RMSE 0.033, `k` RMSE 0.062, value sd 0.38 to 0.44 and `corr(value, cost)` +0.35 to +0.64. On
+RMSE 0.061, `k` RMSE 0.112, value sd 0.39 to 0.46 and `corr(value, cost)` +0.34 to +0.67. On
 the single-`diff` task a learner masters the fixed difficulty, so `p → 1` and `δ` shrinks.
 
 #### Skips do not help estimate f and k
 
-*2026-10-25 · `python -m temporal recovery --mode persistence --reps 3`*
+*2026-10-29, under V5 · `python -m temporal recovery --mode persistence --reps 3`*
 
 Twelve simulated people (4 profiles × 3 reps) who can give up on questions, 300 start
 decisions each (about what a person gives), settings switched at random:
 
 | fitted from | f RMSE | k RMSE |
 |---|---|---|
-| decisions only | **0.047** | **0.219** |
-| answer and skip times only | 0.648 | 0.431 |
-| both, jointly | 0.052 | 0.187 |
+| decisions only | **0.050** | **0.236** |
+| answer and skip times only | 0.687 | 0.371 |
+| both, jointly | 0.076 | 0.206 |
 
 - **Adding answer and skip times changes neither parameter detectably.** Paired over the
-  twelve, squared error with both minus decisions only is +0.0005 ± 0.0008 for `f` and
-  −0.0130 ± 0.0194 for `k`. The fit factorial below finds the same on 32 people.
+  twelve, squared error with both minus decisions only is +0.0032 ± 0.0018 for `f` (1.8 SE)
+  and −0.0133 ± 0.0228 for `k`. The fit factorial below finds the same on 32 people.
 - **Times alone cannot place `f`.** A question's value, `p(1 − p)`, hardly varies across
   questions, while its cost, `1/p`, varies about 4×, so skip times mostly measure `k`, which
   the redo prompts already carry.
@@ -1081,7 +1094,7 @@ decisions each (about what a person gives), settings switched at random:
 
 #### What each part of the fit contributes, alone and together
 
-*2026-10-25 · `python -m experiments.fit_factorial`*
+*2026-10-29, under V5 · `python -m experiments.fit_factorial`*
 
 The 32 people of the controller comparison (grid × 2 seeds), the app's task, 300 start
 decisions, true non-decision time 0.3 s, true patience 10 s. Each dataset is fitted 8 ways:
@@ -1093,29 +1106,29 @@ SE.
 
 | timeouts | T0 | times | f RMSE | k RMSE | f bias | k bias |
 |---|---|---|---|---|---|---|
-| **kept** | **fitted** | **no** | **0.042** | **0.047** | −0.2% | −0.6% |
+| **kept** | **fitted** | **no** | **0.043** | **0.047** | −0.3% | −0.6% |
 | dropped | fitted | no | 0.051 | 0.155 | +8.6% | +15.0% |
 | kept | pinned | no | 0.275 | 0.144 | −20.5% | −15.8% |
 | kept | fitted | yes | 0.035 | 0.083 | −1.3% | −3.9% |
-| dropped | pinned | no | 0.267 | 0.115 | −13.5% | −3.2% |
-| dropped | fitted | yes | 0.045 | 0.101 | +5.9% | +3.4% |
+| dropped | pinned | no | 0.267 | 0.115 | −13.6% | −3.2% |
+| dropped | fitted | yes | 0.045 | 0.101 | +5.8% | +3.4% |
 | kept | pinned | yes | 0.270 | 0.125 | −20.0% | −14.2% |
 | dropped | pinned | yes | 0.264 | 0.098 | −14.0% | −7.2% |
 
-- **Pinning `T0` costs the most**: about six times the `f` error (0.275 against 0.042), with
-  `f` 13 to 21% low whatever else is done. It matters alone beyond 2 SE for both parameters.
+- **Pinning `T0` costs the most**: about six times the `f` error (0.275 against 0.043), with
+  `f` 14 to 21% low whatever else is done. It matters alone beyond 2 SE for both parameters.
   Dropping timed-out trials matters alone for `k` (beyond 2 SE), not for `f`. Adding times
   matters for neither alone (`f` −0.0006 ± 0.0004, `k` +0.0047 ± 0.0041 in squared error).
-- **Every pair interacts beyond 2 SE**, by 1.5 to 8.3 percentage points of bias, mostly by
+- **Every pair interacts beyond 2 SE**, by 1.5 to 8.4 percentage points of bias, mostly by
   cancelling: dropping timeouts pushes the estimates up, while pinning `T0` and adding times
   push them down. Dropping timeouts and adding times together leaves little mean bias
-  (+5.9%, +3.4%), yet `k`'s error is 0.101 against 0.047. Report error, not only bias.
+  (+5.8%, +3.4%), yet `k`'s error is 0.101 against 0.047. Report error, not only bias.
 - **The pipeline holds with a real non-decision time**: `T0` recovered at 0.31 ± 0.03 s;
   8.9% of decisions timed out; 173 skips per person on average.
 
 #### Patience can be recovered
 
-*2026-10-25 · `python -m temporal recovery --mode patience --reps 3`*
+*2026-10-29, under V5 · `python -m temporal recovery --mode patience --reps 3`*
 
 Twelve simulated people (4 profiles × 3 reps), 300 start decisions each, settings switched
 at random. `f` and `k` were fitted from decisions, then patience from time on questions,
@@ -1123,13 +1136,13 @@ once with the fitted `f` and `k` and once with the true ones:
 
 | true patience | fitted with fitted `f`, `k` (3 reps) | give-ups per person |
 |---|---|---|
-| 2 s | 1.4, 1.7, 2.1 s | 289 to 784 |
-| 5 s | 4.6, 4.9, 5.7 s | 40 to 64 |
-| 10 s | 10.1, 11.4, 13.7 s | 17 to 55 |
-| 20 s | 21.7, 29.6, 30.0 s | 2 to 58 |
+| 2 s | 1.2, 1.9, 2.0 s | 290 to 865 |
+| 5 s | 4.4, 4.8, 5.8 s | 39 to 58 |
+| 10 s | 9.8, 11.8, 12.3 s | 24 to 50 |
+| 20 s | 18.8, 30.0, 30.7 s | 2 to 63 |
 
-- **Errors in `f` and `k` add little**: patience was off by a factor of 1.26 with the fitted
-  `f` and `k`, against 1.21 with the true ones (root mean square of the log error).
+- **Errors in `f` and `k` add little**: patience was off by a factor of 1.27 with the fitted
+  `f` and `k`, against 1.23 with the true ones (root mean square of the log error).
 - Someone who gives up at a glance (2 s) was never mistaken for a patient person (10 s). The
   most patient person was fitted too patient in two of three reps (about 30 s).
 - With no give-ups patience is not identified, so the controller keeps the 10 s default
@@ -1138,7 +1151,7 @@ once with the fitted `f` and `k` and once with the true ones:
 #### The redo node matters on the question-type task
 
 Its cost varies with how hard the missed question is, and a controller that seeks out redo
-prompts brought `k` RMSE from 0.508 to 0.156 over 300 ticks ("Measuring costs no detectable
+prompts brought `k` RMSE from 0.632 to 0.156 over 300 ticks ("Measuring costs no detectable
 reward"). On the single-`diff` task redo cost barely varies, and stacking redo draws did
 little (V1 measurement in `RETIRED.md`).
 
@@ -1148,7 +1161,7 @@ The results above hold γ at 0.9, as the app's fit does. If a person's γ differ
 γ mostly rescales value and `f` absorbs it: on the app's task `f` comes out 62% too low at
 γ 0.7 and 57% too high at γ 0.95 (table below). Fitting γ removes that bias.
 
-*`python -m experiments.gamma_profile`*
+*2026-10-30, under V5 · `python -m experiments.gamma_profile`*
 
 - **People and task**: (f, k) = (0.8, 0.8), (1.2, 0.4), (0.6, 1.2) × true γ 0.7, 0.8, 0.9,
   0.95 × 5 seeds, 60 people, each on the app's task for 300 start decisions plus their redo
@@ -1181,16 +1194,18 @@ Claims fixed before the run:
 
 | true γ | estimate = truth | `f` bias, γ fitted | `k` bias, γ fitted | `f` bias, γ held at 0.9 | `k` bias, γ held at 0.9 |
 |---|---|---|---|---|---|
-| 0.7 | 15 of 15 | +0.7 ± 1.1% | +1.4 ± 1.4% | −62 ± 1% | +17 ± 2% |
-| 0.8 | 15 of 15 | +0.4 ± 1.4% | −2.0 ± 1.6% | −46 ± 1% | +4 ± 2% |
-| 0.9 | 15 of 15 | +0.7 ± 1.0% | +0.7 ± 1.1% | +1 ± 1% | +1 ± 1% |
-| 0.95 | 15 of 15 | −0.4 ± 0.8% | −2.2 ± 1.3% | +57 ± 1% | −8 ± 4% |
+| 0.7 | 14 of 15 | −1.1 ± 1.7% | +2.1 ± 1.3% | −62 ± 1% | +18 ± 2% |
+| 0.8 | 15 of 15 | +1.4 ± 1.3% | −1.3 ± 1.7% | −46 ± 1% | +5 ± 2% |
+| 0.9 | 15 of 15 | +0.1 ± 1.0% | +0.5 ± 1.4% | +0 ± 1% | +0 ± 1% |
+| 0.95 | 15 of 15 | −0.6 ± 0.8% | −4.4 ± 2.6% | +57 ± 1% | −8 ± 4% |
 
-- **P1 and P2 hold in all 60 runs.** The profile is steep: one grid step from the truth costs
-  8 to 230 in −log L in most runs, and the smallest rise anywhere was 0.4 (γ 0.6 for a
-  person at 0.7, inside ±0.1).
-- **With γ fitted, `f` and `k` are unbiased**: +0.3 ± 0.5% and −0.5 ± 0.7% pooled, and no
-  person is off by more than 12%.
+- **P1 and P2 hold in all 60 runs.** The estimate is the true γ in 59. In the other (f 0.6,
+  k 1.2, true γ 0.7) it is 0.8, which beat the truth by 0.01 in −log L. Otherwise the
+  profile is steep: the cheaper grid neighbour of the truth costs a median 13.4 in −log L
+  (10th to 90th percentile 2.4 to 35.1).
+- **With γ fitted, `f` and `k` are unbiased**: −0.0 ± 0.6% and −0.8 ± 0.9% pooled. Two runs
+  are off by more than 12.4%: the one whose estimate was one step off (`f` −22%), and `k`
+  −37% for f 1.2, k 0.4 at γ 0.95.
 - **What it does not show.** Every true γ was a grid point, so "the estimate is the truth"
   means correct to the grid's resolution (0.05 to 0.1), not a measured precision. Fitted
   continuously, with the bound and `T0` free too, γ is measured to about ±0.03 ("The bound
@@ -1201,7 +1216,7 @@ Claims fixed before the run:
 
 #### When other constants are wrong
 
-*`python -m experiments.gamma_robustness`*
+*2026-10-30, under V5 · `python -m experiments.gamma_robustness`*
 
 The same task, people and grid, but each person differs from the fit in one more constant,
 and the fit is not told:
@@ -1224,15 +1239,15 @@ least 80% of runs at every level.
 | `BOUND` 1.0 | 0.95 | 6 of 6 exact | +52 ± 2% | +47 ± 6% | +145 ± 4% |
 | `BOUND` 2.0 | 0.8 | 6 of 6 exact | −28 ± 1% | −27 ± 1% | −61 ± 1% |
 | `BOUND` 2.0 | 0.95 | 6 of 6 exact | −26 ± 1% | −26 ± 1% | +17 ± 1% |
-| values the fraction right, not `1 − p` | 0.8 | 4 exact, 2 one step off | −52 ± 4% | −22 ± 8% | −73 ± 2% |
+| values the fraction right, not `1 − p` | 0.8 | 4 exact, 2 one step off | −49 ± 4% | −25 ± 8% | −74 ± 2% |
 | values the fraction right, not `1 − p` | 0.95 | 6 of 6 exact | −54 ± 3% | −22 ± 8% | −25 ± 5% |
 | α 0.01 | 0.8 | 5 exact, 1 one step off | −10 ± 7% | −26 ± 7% | −54 ± 1% |
 | α 0.01 | 0.95 | 3 exact, 3 one step off | −36 ± 7% | −36 ± 10% | −20 ± 1% |
-| α 0.025 | 0.8 | 6 of 6 exact | −5 ± 3% | −3 ± 1% | −49 ± 2% |
-| α 0.025 | 0.95 | 6 of 6 exact | −24 ± 1% | −20 ± 6% | +21 ± 1% |
+| α 0.025 | 0.8 | 6 of 6 exact | −4 ± 3% | −5 ± 1% | −49 ± 2% |
+| α 0.025 | 0.95 | 6 of 6 exact | −25 ± 1% | −21 ± 6% | +20 ± 2% |
 | α 0.1 | 0.8 | 6 of 6 exact | +3 ± 1% | +5 ± 2% | −45 ± 1% |
 | α 0.1 | 0.95 | 6 of 6 exact | +16 ± 2% | +13 ± 4% | +85 ± 2% |
-| α 0.2 | 0.8 | 6 of 6 exact | +4 ± 1% | +7 ± 1% | −44 ± 1% |
+| α 0.2 | 0.8 | 6 of 6 exact | +4 ± 1% | +6 ± 1% | −45 ± 1% |
 | α 0.2 | 0.95 | 4 exact, 2 one step off | +51 ± 16% | +21 ± 8% | +104 ± 2% |
 
 - **R1 holds at every level** (84 runs: the true γ in 76, one grid step off in 8, never
@@ -1248,7 +1263,7 @@ least 80% of runs at every level.
 
 #### Where the information about γ comes from
 
-*2026-10-28 · `python -m experiments.gamma_sources`*
+*2026-10-28, and the same under V5 on 2026-10-29 · `python -m experiments.gamma_sources`*
 
 The 12 runs of seed 0 of the profile design (3 people × 4 true γ, the same data), measured
 two ways:
@@ -1284,7 +1299,7 @@ alone in at least 80% of runs.
 
 #### Feedback switched in blocks
 
-*2026-10-28 · `python -m experiments.gamma_blocks`*
+*2026-10-29, under V5 · `python -m experiments.gamma_blocks`*
 
 Hiding feedback moves a set's reward to its end without changing the total, so how much
 less a person starts after hidden sets depends on γ, not on `f`. Two arms, paired on person
@@ -1301,21 +1316,22 @@ SE.
 
 | true γ | sharpness, feedback always on | in blocks |
 |---|---|---|
-| 0.7 | 11.0 | 16.0 |
-| 0.8 | 24.8 | 48.4 |
-| 0.9 | 88.5 | 137.4 |
-| 0.95 | 146.7 | 182.2 |
+| 0.7 | 11.0 | 15.6 |
+| 0.8 | 24.8 | 45.2 |
+| 0.9 | 88.5 | 140.8 |
+| 0.95 | 146.7 | 188.1 |
 
 - **B1 and B2 hold.** P1 and P2 held in all 24 runs of both arms. Blocks raised sharpness by
-  28.3 ± 4.9 (5.8 SE), although those sets had no redo prompts while feedback was off, and
-  the blocks arm had 138 redo decisions per run against 247.
+  29.7 ± 5.8 (5.1 SE), although those sets had no redo prompts while feedback was off, and
+  the blocks arm had 136 redo decisions per run against 247. The always-on arm shows
+  feedback throughout, so its column is the V4 one exactly.
 - `f` at the estimated γ was unbiased in both arms (blocks +1 ± 2%, always on −1 ± 1%).
 - So switching feedback on a schedule is a cheap way to measure γ better. The app shows the
   end-of-set score this relies on since 2026-10-28 ("Playing").
 
 ### The bound can be fitted: f, k, γ, BOUND and T0 together
 
-*`python -m experiments.recovery_lhc` · results 2026-10-28; histories in
+*`python -m experiments.recovery_lhc` · results 2026-10-30, under V5; histories in
 `results/recovery_lhc/histories/`, fits in `results/recovery_lhc/fits.csv`*
 
 All five parameters fitted at once, by maximum likelihood with the closed-form likelihood,
@@ -1365,45 +1381,44 @@ Claims fixed before any fit:
 - **L3**: the same, with SE from the Fisher information at the truth.
 - **L4**: report the correlation of γ with `f` from the inverse Fisher information.
 
-100 people, 722 recorded decisions each on average (389 to 878; 422 of them redo
+100 people, 722 recorded decisions each on average (393 to 878; 422 of them redo
 decisions):
 
 | | RMSE | bias (mean of recovered − true) | r | SD of z, observed | coverage, observed | SD of z, Fisher | coverage, Fisher |
 |---|---|---|---|---|---|---|---|
-| `f` | 0.062 | −0.005 ± 0.006 | 0.987 | 0.97 | 89/93 (95.7%) | 0.98 | 91/93 (97.8%) |
-| `k` | 0.054 | +0.013 ± 0.005 | 0.991 | 0.96 | 88/93 (94.6%) | 0.97 | 88/93 (94.6%) |
-| γ | 0.028 | +0.001 ± 0.003 | 0.969 | 1.09 | 87/93 (93.5%) | 1.08 | 88/93 (94.6%) |
-| `BOUND` | 0.045 | +0.002 ± 0.005 | 0.988 | 1.18 | 86/93 (92.5%) | 1.18 | 85/93 (91.4%) |
-| `T0` (s) | 0.040 | +0.003 ± 0.004 | 0.946 | 1.14 | 83/93 (89.2%) | 1.10 | 84/93 (90.3%) |
+| `f` | 0.058 | −0.007 ± 0.006 | 0.988 | 0.94 | 91/95 (95.8%) | 0.94 | 93/95 (97.9%) |
+| `k` | 0.060 | +0.019 ± 0.006 | 0.989 | 0.98 | 89/95 (93.7%) | 0.99 | 89/95 (93.7%) |
+| γ | 0.028 | +0.001 ± 0.003 | 0.969 | 1.04 | 88/95 (92.6%) | 1.01 | 91/95 (95.8%) |
+| `BOUND` | 0.045 | +0.001 ± 0.005 | 0.988 | 1.16 | 87/95 (91.6%) | 1.16 | 87/95 (91.6%) |
+| `T0` (s) | 0.039 | +0.005 ± 0.004 | 0.948 | 1.12 | 87/95 (91.6%) | 1.07 | 88/95 (92.6%) |
 
-- **L1: all five are recovered together.** r is 0.946 to 0.991, and four of the five biases
-  are within 2 SE of zero. `k` is the exception: +0.013 ± 0.005, 2.45 SE, small against its
+- **L1: all five are recovered together.** r is 0.948 to 0.989, and four of the five biases
+  are within 2 SE of zero. `k` is the exception: +0.019 ± 0.006, 3.25 SE, small against its
   range (0.2 to 1.5) but detectable. A likely source, not tested, is the rounding the fit
   does not see.
 - **γ is measured to about ±0.03** (RMSE 0.028), continuously rather than on a grid.
-- **L2 does not hold, on one number.** With observed-information SEs, every SD of z is
-  inside 0.8 to 1.25 and four coverages are inside 90 to 98%, but `T0`'s is 89.2% (83 of 93):
-  its error bars are slightly too narrow.
-- **L3 holds.** With Fisher-information SEs, every SD of z is 0.97 to 1.18 and every coverage
-  90.3 to 97.8%.
+- **L2 holds.** With observed-information SEs, every SD of z is 0.94 to 1.16 and every
+  coverage 91.6 to 95.8%.
+- **L3 holds.** With Fisher-information SEs, every SD of z is 0.94 to 1.16 and every coverage
+  91.6 to 97.9%.
 - **L4.** The correlation of γ with `f` in the inverse Fisher information has a median of
-  −0.73 (5th to 95th percentile −0.88 to −0.47; −0.75 from the observed information): a
+  −0.73 (5th to 95th percentile −0.88 to −0.46; −0.75 from the observed information): a
   higher γ and a lower `f` partly trade off, which the standard errors already carry.
-- **Seven fits sat at a parameter bound** and were left out of L2 and L3, as fixed before the
-  run (they count in L1). Six had a true `T0` of 0.06 s or less and were fitted at 0. One had
+- **Five fits sat at a parameter bound** and were left out of L2 and L3, as fixed before the
+  run (they count in L1). Four had a true `T0` of 0.06 s or less and were fitted at 0. One had
   γ fitted at 0.5 against a true 0.61: a person with `f` 0.26, whose decisions carry little
   value signal.
 - **The current way of fitting does far worse on the same data.** With γ held at 0.9 and
-  `BOUND` at 1.5, `f` has RMSE 0.469 and bias −0.274 ± 0.038 (all five free: 0.062), and `k`
-  RMSE 0.262 and bias +0.098 ± 0.024 (all free: 0.054).
+  `BOUND` at 1.5, `f` has RMSE 0.470 and bias −0.273 ± 0.038 (all five free: 0.058), and `k`
+  RMSE 0.265 and bias +0.102 ± 0.025 (all free: 0.060).
 - **The finite-difference step does not matter**: the median ratio of γ's SE at half the
   step to its SE at the step is 0.999.
 
 #### Profile-likelihood intervals
 
-*2026-10-28 · `python -m experiments.lhc_profile`*
+*2026-10-30, under V5 · `python -m experiments.lhc_profile`*
 
-The standard errors above give symmetric intervals, and none at all for the 7 fits at a
+The standard errors above give symmetric intervals, and none at all for the 5 fits at a
 parameter bound. A profile-likelihood interval needs neither: for each parameter it is every
 value whose profile (−log L with the other four re-fitted) is within 1.92 of the minimum,
 clipped to the parameter's range, so a fit at `T0` = 0 gets [0, upper]. The data, likelihood
@@ -1415,29 +1430,29 @@ Claims fixed before the run:
 
 - **Q1**: for every parameter, the profile intervals contain the truth in 90 to 98% of all
   100 fits, those at a bound included.
-- **Q2**: `T0`'s contain it in at least 90% of the 93 fits away from a bound.
+- **Q2**: `T0`'s contain it in at least 90% of the fits away from a bound.
 
-| | coverage, all 100 | coverage, 93 away from a bound | observed-information (Wald), the same 93 | median width | Wald width |
+| | coverage, all 100 | coverage, 95 away from a bound | observed-information (Wald), the same 95 | median width | Wald width |
 |---|---|---|---|---|---|
-| `f` | 97.0% | 96.8% | 95.7% | 0.233 | 0.237 |
-| `k` | 95.0% | 94.6% | 94.6% | 0.184 | 0.184 |
-| γ | 93.0% | 92.5% | 93.5% | 0.059 | 0.058 |
-| `BOUND` | 93.0% | 92.5% | 92.5% | 0.141 | 0.142 |
-| `T0` (s) | 91.0% | 90.3% | 89.2% | 0.114 | 0.125 |
+| `f` | 97.0% | 96.8% | 95.8% | 0.233 | 0.236 |
+| `k` | 94.0% | 93.7% | 93.7% | 0.185 | 0.185 |
+| γ | 94.0% | 93.7% | 92.6% | 0.058 | 0.057 |
+| `BOUND` | 93.0% | 92.6% | 91.6% | 0.142 | 0.142 |
+| `T0` (s) | 92.0% | 91.6% | 91.6% | 0.114 | 0.127 |
 
-- **Q1 and Q2 hold.** Every coverage over all 100 fits is 91 to 97%, and `T0`'s over the 93
-  is 90.3%, against 89.2% for its Wald intervals. No profile point fell below an estimate's
+- **Q1 and Q2 hold.** Every coverage over all 100 fits is 92 to 97%, and `T0`'s over the 95
+  is 91.6%, the same as its Wald intervals. No profile point fell below an estimate's
   −log L, so every fit was at its maximum.
-- **All 7 fits at a bound are covered**, with intervals that run from the bound, as they
-  should (the 6 at `T0` = 0 and the one at γ = 0.5).
+- **All 5 fits at a bound are covered**, with intervals that run from the bound, as they
+  should (the 4 at `T0` = 0 and the one at γ = 0.5).
 - **Away from a bound the two kinds of interval are almost the same**, in coverage and in
-  width: the median widths (profile over all 100, Wald over the 93) are within 2% of each
-  other, except `T0`'s, 9% narrower by profile. The likelihood is close to quadratic there,
-  so the observed-information SEs were not the problem; leaving out the fits at a bound was.
+  width: the median widths (profile over all 100, Wald over the 95) are within 2% of each
+  other, except `T0`'s, 10% narrower by profile. The likelihood is close to quadratic there,
+  so away from a bound the observed-information SEs serve as well.
 
 #### From less data, alone and pooled
 
-*2026-10-28 · `python -m experiments.lhc_size`*
+*2026-10-30, under V5 · `python -m experiments.lhc_size`*
 
 A real person may give far fewer than 722 decisions. The same 100 histories were refitted
 from their first N start decisions, N = 50, 100, 200 and 300, each with the same share of
@@ -1466,32 +1481,33 @@ RMSE:
 
 | N starts (decisions) | `f` alone / pooled | `k` alone / pooled | γ alone / pooled | `BOUND` alone / pooled | `T0` alone / pooled |
 |---|---|---|---|---|---|
-| 50 (120) | 0.159 / 0.147 | 0.166 / 0.150 | 0.080 / 0.058 | 0.105 / 0.093 | 0.098 / 0.075 |
-| 100 (241) | 0.097 / 0.091 | 0.100 / 0.095 | 0.054 / 0.040 | 0.078 / 0.071 | 0.067 / 0.059 |
-| 200 (482) | 0.071 / 0.068 | 0.066 / 0.065 | 0.035 / 0.026 | 0.052 / 0.050 | 0.046 / 0.043 |
-| 300 (722) | 0.062 / 0.060 | 0.054 / 0.054 | 0.028 / 0.022 | 0.045 / 0.044 | 0.040 / 0.038 |
+| 50 (120) | 0.157 / 0.142 | 0.168 / 0.152 | 0.080 / 0.056 | 0.104 / 0.090 | 0.100 / 0.075 |
+| 100 (241) | 0.093 / 0.086 | 0.104 / 0.096 | 0.054 / 0.039 | 0.078 / 0.069 | 0.068 / 0.059 |
+| 200 (481) | 0.070 / 0.067 | 0.067 / 0.065 | 0.034 / 0.025 | 0.050 / 0.047 | 0.045 / 0.042 |
+| 300 (722) | 0.058 / 0.058 | 0.060 / 0.059 | 0.028 / 0.022 | 0.045 / 0.043 | 0.039 / 0.037 |
 
 Pooled coverage:
 
 | N starts | `f` | `k` | γ | `BOUND` | `T0` |
 |---|---|---|---|---|---|
-| 50 | 87% | 88% | 90% | 90% | 86% |
-| 100 | 93% | 98% | 92% | 88% | 87% |
-| 200 | 96% | 96% | 95% | 94% | 86% |
-| 300 | 96% | 90% | 95% | 93% | 85% |
+| 50 | 90% | 86% | 92% | 90% | 87% |
+| 100 | 94% | 96% | 92% | 88% | 86% |
+| 200 | 96% | 96% | 96% | 93% | 87% |
+| 300 | 96% | 90% | 94% | 92% | 86% |
 
 - **Alone, the fit degrades gracefully.** From 100 start decisions (241 with their redos),
-  `f` and `k` are measured to RMSE 0.10 and γ to 0.05. At 300 the fits reproduce the
-  full-data recovery exactly (0.062, 0.054, 0.028, 0.045, 0.040).
-- **H1 and H2 do not hold.** At N = 100, pooling lowers squared error in `f` by
-  0.0012 ± 0.0009 (1.3 SE) and in `k` by 0.0011 ± 0.0006 (1.8 SE). It helps where a parameter
-  is measured worst: γ beyond 2 SE at every N up to 200 (−0.0013 ± 0.0005 at 100), the bound
-  and `T0` beyond 2 SE at 50 and 100, and `k` at 50 (−0.0051 ± 0.0025, 2.0 SE).
-- **H3 does not hold.** At N = 100 the pooled intervals for the bound (88%) and `T0` (87%) run
-  narrow, and `T0`'s stay at 85 to 87% at every N: on the logit scale near `T0` = 0 the
+  `f` and `k` are measured to RMSE about 0.10 and γ to 0.05. At 300 the fits reproduce the
+  full-data recovery exactly (0.058, 0.060, 0.028, 0.045, 0.039).
+- **H1 does not hold; H2 holds, narrowly.** At N = 100, pooling lowers squared error in `f`
+  by 0.0014 ± 0.0008 (1.8 SE) and in `k` by 0.0016 ± 0.0008 (2.03 SE). It helps most where a parameter is measured worst: γ beyond 2 SE
+  at every N up to 200 (−0.0014 ± 0.0005 at 100), the bound and `T0` at 50 and 100, `k` at
+  50 and 100, and `f` at 50 (2.07 SE).
+- **H3 does not hold.** At N = 100 the pooled intervals for the bound (88%) and `T0` (86%) run
+  narrow, and `T0`'s stay at 86 to 87% at every N: on the logit scale near `T0` = 0 the
   Laplace approximation is poor. `f`, `k` and γ are inside 90 to 98% from N = 100 on.
-- So pooling is worth having for γ, the bound and `T0` when data are few, but not for `f` and
-  `k`. Its `T0` intervals should not be used; the profile intervals above are honest.
+- So pooling is worth having when data are few: for γ, the bound and `T0`, and for `k` up
+  to 100 start decisions. Its `T0` intervals should not be used; the profile intervals above
+  are honest.
 
 ### Measuring the learning rate and the reward (2026-10-28)
 
@@ -1499,7 +1515,7 @@ With γ and the bound fitted, two things are still assumed: the learning rate α
 the reward, right answers worth `1 − p` ("achievement") rather than the fraction right
 ("accuracy"). Both can be replayed the way γ is.
 
-*`python -m experiments.alpha_reward`*
+*2026-10-30, under V5 · `python -m experiments.alpha_reward`*
 
 - **Shadow learners** run at every γ from 0.50 to 0.99 (steps of 0.01), every α in 0.01,
   0.015, 0.025, 0.035, 0.05, 0.07, 0.1, 0.14 and 0.2 (about √2 apart), and under both
@@ -1523,35 +1539,37 @@ Claims fixed before the run:
 - **R1**: the reward with the lower minimum is the true one in at least 90%.
 
 - **A1 does not hold: α is measured, but loosely.** α̂ was within a factor of 1.5 of the
-  truth for 53% of people. The median error was 39%, and r(log α̂, log α) was 0.66.
-- **A2 holds, with wide intervals.** They covered the truth for 95% of people and span a
-  factor of 5.1 end to end at the median: from 300 start decisions plus redos, the data say
+  truth for 56% of people. The median error was 38%, and r(log α̂, log α) was 0.66.
+- **A2 holds, with wide intervals.** They covered the truth for 98% of people and span a
+  factor of 5.3 end to end at the median: from 300 start decisions plus redos, the data say
   roughly which decade α is in, and not much more.
 - **R1 holds: which reward a person values can be measured.** The true reward was chosen for
   63 of 64 people (all 32 who value accuracy, 31 of 32 who value achievement). The median
-  margin in −log L was 7.6 for accuracy and 22.5 for achievement.
+  margin in −log L was 8.8 for accuracy and 24.7 for achievement.
 - **Choosing the reward removes the bias that no fitted parameter absorbed.** Bias in `f` for
   people who value accuracy:
-  - the current fit (α 0.05, achievement assumed): −52.9 ± 1.9% (RMSE 0.509)
-  - α fitted, achievement still assumed: −50.4 ± 1.9% (RMSE 0.474)
-  - α and the reward both chosen by the profile: +3.7 ± 2.5% (RMSE 0.109)
+  - the current fit (α 0.05, achievement assumed): −53.7 ± 2.1% (RMSE 0.511)
+  - α fitted, achievement still assumed: −51.7 ± 2.0% (RMSE 0.481)
+  - α and the reward both chosen by the profile: +2.8 ± 2.2% (RMSE 0.106)
 
-  Their `k` moves from −19.7 ± 3.2% to +1.7 ± 1.3%. For people who value achievement,
-  choosing costs little: `f` +2.1 ± 2.7% (RMSE 0.138) the current way, +6.6 ± 3.7% (RMSE
-  0.110) with both chosen. Fitting α alone cut their `f` RMSE from 0.138 to 0.084. γ's mean
-  bias was within 1% under every fit.
+  Their `k` moves from −19.6 ± 3.3% to +1.4 ± 1.4%. For people who value achievement,
+  choosing costs little: `f` −0.4 ± 2.7% (RMSE 0.139) the current way, +4.7 ± 3.7% (RMSE
+  0.109) with both chosen. Fitting α alone cut their `f` RMSE from 0.139 to 0.083. γ's mean
+  bias was within 2% under every fit.
 
 ### Which difficulty and whether to show feedback
 
 Which target keeps people engaged and earns the most reward, and does showing right/wrong
 help? These runs use no controller: one setting is held for each whole run.
 
-*2026-10-25 · `python -m experiments.task_choice`*
+*2026-10-29, under V5 · `python -m experiments.task_choice`*
 
 Question-type task, skips on, one setting held for each run of 300 ticks, review 0.25,
 skipped questions dropped. The target is the predicted chance of a right answer each
 question is aimed at. It is a prediction from the ratings; the chance actually achieved was
 not recorded. γ = 0.9, `ACHIEVEMENT_SCALE = 4`, continuing bootstrap, `T_DUR = 7.0`.
+Engagement and reward by difficulty are the V4 tables exactly: those runs show feedback,
+and V5 changes only what a question is worth while feedback is hidden.
 
 Claims fixed before the run (paired on seed):
 
@@ -1618,18 +1636,18 @@ Feedback shown − hidden, `f = k = 0.8`, 96 paired seeds:
 
 | target | 90% | 75% | 60% | 45% | 30% | 20% |
 |---|---|---|---|---|---|---|
-| P(start) | **+0.027 ± 0.008** | **+0.021 ± 0.006** | **+0.015 ± 0.003** | **+0.019 ± 0.007** | **+0.069 ± 0.016** | +0.009 ± 0.014 |
-| share of ticks away | **−0.056 ± 0.009** | **−0.071 ± 0.014** | **−0.065 ± 0.008** | **−0.079 ± 0.018** | **−0.119 ± 0.024** | −0.029 ± 0.015 |
-| total reward | **+2.3 ± 0.8** | **+4.1 ± 2.0** | +1.7 ± 1.3 | +5.9 ± 3.0 | **+19.7 ± 5.0** | +5.4 ± 2.9 |
+| P(start) | **+0.032 ± 0.008** | **+0.017 ± 0.005** | **+0.015 ± 0.003** | **+0.018 ± 0.008** | **+0.081 ± 0.016** | +0.015 ± 0.014 |
+| share of ticks away | **−0.057 ± 0.008** | **−0.068 ± 0.014** | **−0.063 ± 0.009** | **−0.079 ± 0.018** | **−0.133 ± 0.021** | **−0.034 ± 0.015** |
+| total reward | **+2.7 ± 0.8** | +2.8 ± 1.9 | +1.3 ± 1.5 | +3.8 ± 3.2 | **+22.1 ± 4.5** | +5.3 ± 2.9 |
 
-- **Showing feedback raises engagement at every target but the hardest**, by 0.015 to 0.069
-  in P(start) and 5.6 to 11.9 points less time away, each beyond 2 SE. At 20% both are
-  within 2 SE. A seen right answer lands as reward at once, instead of being discounted to
-  the end of the set.
-- **On reward it helps at three targets and is undetermined at the other three.** It is
-  ahead beyond 2 SE at 90%, 75% (2.05 SE, the narrowest) and 30% (3.9 SE), and never behind.
-  At hard targets a run's total depends heavily on runs of luck, so the paired difference
-  varies several times more than at 90%.
+- **Showing feedback raises engagement at every target but the hardest**, by 0.015 to 0.081
+  in P(start), each beyond 2 SE (2.4 SE at 45%, the narrowest). It cuts time away at every
+  target, by 3.4 to 13.3 points, each beyond 2 SE. At 20% P(start) is within 2 SE. A seen
+  right answer lands as reward at once, instead of being discounted to the end of the set.
+- **On reward it helps at two targets and is undetermined at the other four.** It is ahead
+  beyond 2 SE at 90% (3.5 SE) and 30% (4.9 SE), and never behind. At hard targets a run's
+  total depends heavily on runs of luck, so the paired difference varies several times
+  more than at 90%.
 - **No crossover.** Hiding feedback never won on reward beyond 2 SE, so by the rule above the
   crossover is absent. The earlier result that pointed to a flip at 30% is in `RETIRED.md`.
 
@@ -1640,20 +1658,20 @@ a person's interval is a t interval over 16 values (15 df):
 
 | person | shown − hidden, P(start) [95% interval] |
 |---|---|
-| f 0.4, k 0.4 | +0.034 [+0.025, +0.042] |
-| f 0.6, k 1.2 | +0.020 [−0.015, +0.054] |
-| f 0.8, k 0.8 | +0.016 [+0.002, +0.030] |
-| f 1.0, k 1.0 | +0.028 [+0.009, +0.047] |
-| f 1.2, k 0.4 | +0.021 [+0.005, +0.036] |
-| **across the five** (t, 4 df) | **+0.024 [+0.015, +0.033]** |
+| f 0.4, k 0.4 | +0.035 [+0.025, +0.046] |
+| f 0.6, k 1.2 | +0.016 [−0.017, +0.049] |
+| f 0.8, k 0.8 | +0.017 [+0.003, +0.031] |
+| f 1.0, k 1.0 | +0.031 [+0.011, +0.052] |
+| f 1.2, k 0.4 | +0.023 [+0.008, +0.039] |
+| **across the five** (t, 4 df) | **+0.025 [+0.014, +0.035]** |
 
 All five are above zero. A one-sample test on the 30 person × target means gives the same
-mean with p = 6e-5, but it treats the six cells of one person as independent, so its p is
+mean with p = 3e-4, but it treats the six cells of one person as independent, so its p is
 too small.
 
 #### Across people
 
-*2026-10-25 · `python -m experiments.feedback_grid`*
+*2026-10-29, under V5 · `python -m experiments.feedback_grid`*
 
 The 16 people of the grid, six targets, shown and hidden, 16 paired seeds each. Claims
 fixed before the run:
@@ -1666,29 +1684,31 @@ fixed before the run:
 Findings:
 
 - **The first claim fails, on one cell**: f 0.6, k 1.0 at a 20% target, where P(start) was
-  0.49 shown and 0.55 hidden (−0.060 ± 0.018, 3.2 SE). No other cell fell below zero beyond
-  2 SE, and 73 of 96 were positive. That cell is one of 96 tests and should not carry weight
+  0.49 shown and 0.56 hidden (−0.068 ± 0.021, 3.2 SE). No other cell fell below zero beyond
+  2 SE, and 79 of 96 were positive. That cell is one of 96 tests and should not carry weight
   alone, but the claim as fixed does not hold.
-- **The per-person claim held for none of 16**; 16 seeds per cell are too few. Pooled over
-  targets (descriptive), showing feedback raised P(start) beyond 2 SE for 8 of 16 people, by
-  0.015 to 0.032: exactly the eight with `k ≤ 0.6`.
+- **The per-person claim held for one of 16**, f 1.0, k 0.2, beyond 2 SE at all six
+  targets; for the rest, 16 seeds per cell are too few. Pooled over targets (descriptive),
+  showing feedback raised P(start) beyond 2 SE for 8 of 16 people, by 0.017 to 0.036:
+  exactly the eight with `k ≤ 0.6`.
 - **By difficulty, over all 16 people** (256 paired runs per target), shown − hidden; P(start)
-  is beyond 2 SE at every target but 20%, and reward where bold:
+  is beyond 2 SE at every target but 20% (1.99 SE there), and reward where bold:
 
   | target | 90% | 75% | 60% | 45% | 30% | 20% |
   |---|---|---|---|---|---|---|
-  | P(start) | +0.012 | +0.017 | +0.019 | +0.020 | +0.037 | +0.001 |
-  | total reward | +0.7 ± 0.5 | **+2.4 ± 1.1** | **+3.0 ± 1.3** | +4.3 ± 2.4 | **+5.8 ± 2.0** | +3.4 ± 1.8 |
+  | P(start) | +0.011 | +0.020 | +0.020 | +0.021 | +0.031 | +0.013 |
+  | total reward | +0.1 ± 0.5 | **+3.0 ± 1.1** | **+3.8 ± 1.4** | **+6.6 ± 2.3** | **+5.0 ± 1.9** | **+5.2 ± 1.7** |
 
 - **f and k set the two ends of the engagement curve** (feedback shown). At a 90% target
   P(start) is 0.20 to 0.57 for `f = 0.2` and 0.78 to 0.91 for `f = 1.5`: easy questions lose
   low-`f` people most. At 20% it is 0.67 to 0.94 for `k = 0.2` and 0.07 to 0.36 for
   `k = 1.5`. The best target ranges from 30% to 75% across the 16 people. Single peaks are
-  noisy at 16 seeds; the two ends are not.
+  noisy at 16 seeds; the two ends are not. These runs show feedback, so this finding is the
+  V4 one exactly.
 
 #### Feedback by γ
 
-*2026-10-28 · `python -m experiments.gamma_feedback`*
+*2026-10-29, under V5 · `python -m experiments.gamma_feedback`*
 
 Every result above is at γ 0.9. Feedback only moves reward in time, and only discounting
 makes that matter. Discounted to a set's first slot, one lump at the last of its 4 slots is
@@ -1701,9 +1721,9 @@ continuing bootstrap, `T_DUR` 7.0 s). Claim fixed before the run: the effect dep
 for a person if P(start) shown − hidden, averaged over targets, differs between γ 0.5 and
 0.99 by more than 2 SE.
 
-- **It holds for three of five**: f, k = 0.8/0.8 (+0.036 at 0.5, −0.002 at 0.99), 0.4/0.4
-  (+0.053, −0.014) and 1.2/0.4 (+0.071, −0.002), all three about zero from γ 0.95 on. For
-  0.6/1.2 (+0.029, +0.014) and 1.0/1.0 (+0.024, +0.010) the drop is within 2 SE.
+- **It holds for four of five**: f, k = 1.0/1.0 (+0.038 at 0.5, +0.011 at 0.99), 0.8/0.8
+  (+0.035, −0.001), 0.4/0.4 (+0.052, −0.013) and 1.2/0.4 (+0.071, −0.003). The last three
+  are about zero from γ 0.95 on. For 0.6/1.2 (+0.024, +0.016) the drop is within 2 SE.
 - **Reward and time away follow the same course** (no claim). Showing feedback cut the share
   of ticks away by up to 0.19 (1.2/0.4 at γ 0.8), and by at most 0.04 at γ 0.95 and above.
 - So the effect of feedback on starting is a measure of discounting, which
@@ -1712,7 +1732,7 @@ for a person if P(start) shown − hidden, averaged over targets, differs betwee
 
 #### Lockout
 
-*2026-10-25 · `python -m experiments.lockout`*
+*2026-10-29, under V5 · `python -m experiments.lockout`*
 
 Lockout is a run in which the person almost never starts again, defined before the run as a
 start rate below 0.10 over the start decisions the run records. Four effort-averse people
@@ -1720,14 +1740,14 @@ start rate below 0.10 over the start decisions the run records. Four effort-aver
 300 ticks. Claims fixed before the run: lockout is more common with feedback hidden, pooled
 and for each person.
 
-- **Neither holds.** Pooled, 1.8% against 1.7% of 768 runs (14 and 13), +0.001 ± 0.001. Per
+- **Neither holds.** Pooled, 2.0% against 1.7% of 768 runs (15 and 13), +0.003 ± 0.002. Per
   person, it holds for none.
 - **The definition no longer finds what it was written for.** A session now ends at its first
   stop, so a recorded start rate below 0.10 is rare; a person who withdraws shows it as time
-  away instead. Measured that way (descriptive), feedback hidden kept the four away 9.0 ±
-  0.8 points more of the time (0.61 against 0.52, 0.76 against 0.72, 0.54 against 0.41 and
+  away instead. Measured that way (descriptive), feedback hidden kept the four away 9.2 ±
+  0.8 points more of the time (0.62 against 0.52, 0.76 against 0.72, 0.56 against 0.41 and
   0.71 against 0.62 per person). In runs that did not lock out, showing feedback raised the
-  start rate by 0.010 to 0.034.
+  start rate by 0.009 to 0.035.
 
 ### Measuring against planning for reward
 
@@ -1737,7 +1757,7 @@ repeated under the current model. The comparison that has been is below.
 
 #### Measuring costs no detectable reward
 
-*2026-10-25 · `python -m experiments.controllers`, which prints this table, the paired
+*2026-10-30, under V5 · `python -m experiments.controllers`, which prints this table, the paired
 tests, "Over time" and "What measuring costs, block by block"; it fits every arm at 100,
 200 and 300 ticks*
 
@@ -1765,36 +1785,38 @@ The four arms that do not choose at random:
 | how settings were chosen | f RMSE | k RMSE | total reward | P(start next set) | start decisions | ticks away | redo settings chosen |
 |---|---|---|---|---|---|---|---|
 | fixed default | 0.149 | 0.724 | 55.3 | 0.80 | 182 | 39% | 0% |
-| for reward, 84 scheduled-review settings (the app's controller until 2026-10-11) | 0.102 | 0.663 | 136.2 | 0.85 | 216 | 28% | 0% |
-| for reward, all 96 settings | **0.074** | 0.508 | 132.8 | 0.85 | 212 | 29% | 31% |
-| for information, all 96 (`InfoController`) | 0.091 | **0.156** | **136.7** | 0.85 | 209 | 30% | 99% |
+| for reward, 84 scheduled-review settings (the app's controller until 2026-10-11) | 0.097 | 0.695 | **138.8** | 0.85 | 216 | 28% | 0% |
+| for reward, all 96 settings | 0.094 | 0.632 | 135.2 | 0.84 | 211 | 30% | 30% |
+| for information, all 96 (`InfoController`) | **0.091** | **0.156** | 137.5 | 0.85 | 210 | 30% | 99% |
 
-Paired differences over the 32 people:
+The fixed default shows feedback throughout, so its row is the V4 one exactly. Paired
+differences over the 32 people:
 
-- **P1 does not pass.** Squared error in `k`, measuring − reward planning (96 settings), was
-  −0.234 ± 0.140: in measuring's favour, but 1.7 SE, short of the 2 SE fixed before the run.
-  For `f` it was +0.003 ± 0.004, undetermined, so `f` is not worse. Against the app's
-  previous controller (84 settings) the `k` gain is beyond 2 SE: −0.415 ± 0.154 (2.7 SE).
-- **P2 passes.** Reward, measuring − fixed default: +81.4 ± 9.4.
+- **P1 passes.** Squared error in `k`, measuring − reward planning (96 settings), was
+  −0.376 ± 0.166 (2.26 SE). For `f` it was −0.001 ± 0.005, undetermined, so `f` is not
+  worse. Against the app's previous controller (84 settings) the `k` gain is −0.459 ± 0.153
+  (3.0 SE).
+- **P2 passes.** Reward, measuring − fixed default: +82.1 ± 9.5.
 - **Over the whole run, measuring cost no detectable reward.** Measuring − reward planning:
-  +3.9 ± 10.7, and measuring − previous controller: +0.5 ± 11.5, both undetermined. Block by
+  +2.3 ± 12.3, and measuring − previous controller: −1.3 ± 12.1, both undetermined. Block by
   block it costs reward early and repays it late (below).
-- **Giving the reward controller redo prompts measured `k` better.** 96 − 84 settings: `k`
-  squared error −0.181 ± 0.087 (2.1 SE); reward −3.4 ± 4.2, undetermined. It used redo
-  prompts on 31% of updates (32 redo decisions per person, against 302 for measuring).
-- **Reward planning leaves `k` poorly identified.** At 0.51 to 0.66 RMSE, `k` is not much
-  better than with the fixed default (0.72). `k` came out below 0.05 for 3 of 32 people
-  under the previous controller and 2 under the 96-setting one, with true `k` 0.2 or 0.6.
-  None did under measuring. That fits the reason the measuring controller exists: reward
-  planning settles on a setting, so cost stops varying. The spread of cost in "Over time"
-  bears it out: 0.023 and 0.049 under reward planning at 300 ticks, against 0.282 under
-  measuring.
+- **Giving the reward controller redo prompts did not measure `k` detectably better.**
+  96 − 84 settings: `k` squared error −0.084 ± 0.090; reward −3.6 ± 2.5, both
+  undetermined. It used redo prompts on 30% of updates (33 redo
+  decisions per person, against 304 for measuring).
+- **Reward planning leaves `k` poorly identified.** At 0.63 to 0.70 RMSE, `k` is not much
+  better than with the fixed default (0.72). `k` came out below 0.05 for 5 of 32 people
+  under the previous controller (true `k` 0.2, 0.6 or 1.0) and 3 under the 96-setting one
+  (0.2 or 1.0). None did under measuring. That fits the reason the measuring controller
+  exists: reward planning settles on a setting, so cost stops varying. The spread of cost
+  in "Over time" bears it out: 0.025 and 0.057 under reward planning at 300 ticks, against
+  0.281 under measuring.
 
 #### It found the redo prompts on its own
 
 The redo decision is where cost varies most (`0.15 · min(1/p, 8)`, about 4× across
 difficulties), and `InfoController` chose a redo-prompt setting on 99% of its updates.
-Random choice over the same 96 settings picked one 14% of the time and saw about 2 redo
+Random choice over the same 96 settings picked one 13% of the time and saw about 2 redo
 prompts per person.
 
 #### Over time
@@ -1805,24 +1827,25 @@ The spread of cost is the standard deviation of cost across those decisions.
 | how settings were chosen | k RMSE at 100 / 200 / 300 | f RMSE at 100 / 200 / 300 | sd of cost at 300 | decisions in the fit at 100 / 200 / 300 |
 |---|---|---|---|---|
 | fixed default | 1.035 / 0.956 / 0.724 | 0.196 / 0.171 / 0.149 | 0.012 | 68 / 132 / 182 |
-| random every 25 start decisions, 84 settings | 0.888 / 0.841 / 0.807 | 0.203 / 0.188 / 0.185 | 0.029 | 54 / 106 / 143 |
-| for reward, 84 settings | 0.975 / 0.795 / 0.663 | 0.148 / 0.117 / 0.102 | 0.023 | 70 / 148 / 216 |
-| for reward, 96 settings | 0.525 / 0.584 / 0.508 | 0.101 / 0.089 / 0.074 | 0.049 | 88 / 172 / 244 |
-| for information (`InfoController`) | **0.193 / 0.180 / 0.156** | 0.103 / 0.091 / 0.091 | **0.282** | 149 / 333 / 512 |
+| random every 25 start decisions, 84 settings | 0.911 / 0.874 / 0.804 | 0.190 / 0.187 / 0.177 | 0.029 | 55 / 106 / 143 |
+| for reward, 84 settings | 0.875 / 0.720 / 0.695 | 0.118 / 0.101 / 0.097 | 0.025 | 70 / 148 / 216 |
+| for reward, 96 settings | 0.621 / 0.697 / 0.632 | 0.124 / 0.125 / 0.094 | 0.057 | 88 / 176 / 245 |
+| for information (`InfoController`) | **0.193 / 0.180 / 0.156** | **0.103 / 0.091 / 0.091** | **0.281** | 149 / 333 / 514 |
 
 Choosing for information measures `k` better at 100 ticks than every other way does at 300,
-and it collects data in which cost varies 6 to 12 times as much as under reward planning.
-It does not measure `f` better: reward planning over 96 settings is ahead at every
-checkpoint. Random settings measure `k` worst by the end, and they also collect the fewest
-decisions (143 in 300 ticks): people under them were away 52% of the time, against 28 to
-39% under the other ways.
+and it collects data in which cost varies 5 to 11 times as much as under reward planning.
+It is also a little ahead on `f` at every checkpoint, though at 300 ticks the paired test
+finds no difference (−0.001 ± 0.005).
+Random settings measure `k` worst by the end, and they also collect the fewest decisions
+(143 in 300 ticks): people under them were away 52% of the time, against 28 to 39% under
+the other ways.
 
-**The RMSEs are dominated by people who give few decisions.** In 300 ticks, 4 to 14 of the
+**The RMSEs are dominated by people who give few decisions.** In 300 ticks, 5 to 14 of the
 32 people per arm gave fewer than 100 decisions in the fit, and their `k` estimates run to
 the bounds (2 to 5 per arm reached 3.0, none under measuring). Among the rest (described,
-not claimed), `k` RMSE is 0.046 under measuring, 0.258 and 0.341 under reward planning (96
-and 84 settings), 0.327 under random settings and 0.632 at the fixed default. In the paired
-tests above, the three worst people carry 80% of reward planning's squared error in `k` and
+not claimed), `k` RMSE is 0.048 under measuring, 0.275 and 0.501 under reward planning (96
+and 84 settings), 0.350 under random settings and 0.632 at the fixed default. In the paired
+tests above, the three worst people carry 66% of reward planning's squared error in `k` and
 84% of measuring's, which is why those tests are noisy.
 
 #### What measuring costs, block by block
@@ -1834,21 +1857,21 @@ descriptive.
 | how settings were chosen | reward, ticks 1-100 / 101-200 / 201-300 | P(start), the same blocks |
 |---|---|---|
 | fixed default | 32.5 / 14.5 / 8.3 | 0.80 / 0.83 / 0.76 |
-| random every 25 start decisions, 84 settings | 35.6 / 13.2 / 5.4 | 0.76 / 0.74 / 0.66 |
-| for reward, 84 settings | 56.8 / 50.7 / 28.8 | 0.83 / 0.87 / 0.83 |
-| for reward, 96 settings | 55.8 / 47.0 / 30.0 | 0.82 / 0.88 / 0.82 |
-| for information (`InfoController`) | 43.4 / 47.1 / 46.2 | 0.83 / 0.85 / 0.87 |
+| random every 25 start decisions, 84 settings | 36.1 / 12.9 / 5.3 | 0.76 / 0.73 / 0.66 |
+| for reward, 84 settings | 57.5 / 52.2 / 29.1 | 0.83 / 0.89 / 0.82 |
+| for reward, 96 settings | 57.3 / 48.5 / 29.3 | 0.83 / 0.88 / 0.80 |
+| for information (`InfoController`) | 43.4 / 47.1 / 46.9 | 0.83 / 0.85 / 0.87 |
 
 Paired differences, information − reward planning (84 / 96 settings):
 
-- **Ticks 1-100:** reward −13.3 ± 3.4 / −12.4 ± 3.4, both beyond 2 SE. P(start)
-  −0.004 ± 0.026 / +0.004 ± 0.026, both undetermined.
-- **101-200:** reward −3.6 ± 6.1 / +0.1 ± 5.5; P(start) −0.023 ± 0.024 / −0.016 ± 0.024. All
+- **Ticks 1-100:** reward −14.1 ± 3.6 / −13.9 ± 3.7, both beyond 2 SE. P(start)
+  −0.001 ± 0.025 / −0.001 ± 0.025, both undetermined.
+- **101-200:** reward −5.1 ± 6.0 / −1.4 ± 5.5; P(start) −0.020 ± 0.024 / −0.014 ± 0.023. All
   undetermined.
-- **201-300:** reward +17.4 ± 6.8 / +16.3 ± 7.2, both beyond 2 SE. P(start)
-  +0.024 ± 0.029 / +0.028 ± 0.035, both undetermined.
+- **201-300:** reward +17.8 ± 7.0 / +17.6 ± 7.6, both beyond 2 SE. P(start)
+  +0.026 ± 0.032 / +0.049 ± 0.036, both undetermined.
 
-So measuring costs about 13 reward in the first 100 ticks and earns about 17 more in the
+So measuring costs about 14 reward in the first 100 ticks and earns about 18 more in the
 last 100, where the reward planners' reward falls off and measuring's holds. The totals over
 300 ticks hide this by netting the two. P(start) differs detectably in no block.
 
@@ -1864,18 +1887,18 @@ intervals of the difference. Information minus each other way:
 
 | | default | random | reward, 84 | reward, 96 |
 |---|---|---|---|---|
-| k RMSE, 100 ticks | −0.84 [−1.07, −0.61] | −0.70 [−0.84, −0.54] | −0.78 [−0.97, −0.58] | −0.33 [−0.50, −0.15] |
-| k RMSE, 300 ticks | −0.57 [−0.72, −0.42] | −0.65 [−0.86, −0.44] | −0.51 [−0.72, −0.29] | −0.35 [−0.62, −0.07] |
-| f RMSE, 300 ticks | −0.06 [−0.11, −0.02] | −0.09 [−0.18, −0.01] | −0.01 [−0.06, +0.02] | +0.02 [−0.03, +0.07] |
-| total reward | +81 [+63, +99] | +83 [+63, +101] | +0.5 [−22, +23] | +3.9 [−16, +25] |
-| P(start) | +0.045 [+0.004, +0.085] | +0.091 [+0.056, +0.128] | +0.001 [−0.037, +0.037] | +0.002 [−0.044, +0.041] |
+| k RMSE, 100 ticks | −0.84 [−1.07, −0.61] | −0.72 [−0.90, −0.52] | −0.68 [−0.87, −0.49] | −0.43 [−0.59, −0.24] |
+| k RMSE, 300 ticks | −0.57 [−0.72, −0.42] | −0.65 [−0.85, −0.44] | −0.54 [−0.77, −0.31] | −0.48 [−0.72, −0.18] |
+| f RMSE, 300 ticks | −0.06 [−0.11, −0.02] | −0.09 [−0.17, −0.00] | −0.01 [−0.06, +0.04] | −0.00 [−0.06, +0.05] |
+| total reward | +82 [+64, +100] | +83 [+64, +102] | −1.3 [−25, +22] | +2.3 [−21, +26] |
+| P(start) | +0.045 [+0.004, +0.085] | +0.092 [+0.057, +0.128] | +0.001 [−0.039, +0.039] | +0.005 [−0.038, +0.044] |
 
-Against reward planning, P(start) is within about ±0.04 and total reward within about ±23:
+Against reward planning, P(start) is within about ±0.04 and total reward within about ±25:
 measuring costs no engagement that these 32 people can detect at that resolution.
 
 ### Four controllers, all five parameters fitted (2026-10-29)
 
-*`python -m experiments.controller_full --arms random_return,engage,info_fkg` · paper
+*2026-10-30, under V5 · `python -m experiments.controller_full --arms random_return,engage,info_fkg` · paper
 Figure 8 (`fig8lhc`)*
 
 Four ways of choosing settings on the 128 people of "Planning with fitted γ and bound" (a
@@ -1896,10 +1919,9 @@ five free.
 Both planners fit, draw and roll out all five parameters as `FullInfoController` does, plan
 every 25 start decisions, and roll every setting out on the same seed per draw. The three
 that choose have the same 384 settings (`END_SETTINGS`, below). 300 ticks; α 0.05;
-cold-start cost 0.6; `ACHIEVEMENT_SCALE = 4`, continuing bootstrap, `T_DUR = 7.0`. People 0
-to 89 ran on the server and 90 to 127 on the Mac. Three Mac tasks that had started while
-V5 code was on disk were re-run under V4 (`runs_mac_four_[bcd].csv`); 19 others re-run as
-a check reproduced exactly.
+cold-start cost 0.6; `ACHIEVEMENT_SCALE = 4`, continuing bootstrap, `T_DUR = 7.0`. All 128
+people ran on the server. People 96 to 127 also ran on the Mac as a check: every run produced
+the same data, and the fits agreed to within 1e-7.
 
 Claims fixed before the run, paired at 300 ticks: **H1**, squared error in γ, information
 − engagement, below zero beyond 2 SE; **H2**, the same for `k`; **H3**, squared error in
@@ -1909,44 +1931,44 @@ task, engagement − fixed default, above zero beyond 2 SE.
 | how settings were chosen | f RMSE at 100 / 200 / 300 | k RMSE at 100 / 200 / 300 | γ RMSE at 300 | ticks in the task | P(start) | start decisions | total reward | feedback shown | questions per set | target |
 |---|---|---|---|---|---|---|---|---|---|---|
 | fixed default | 0.400 / 0.388 / 0.305 | 0.954 / 0.987 / 0.868 | 0.119 | 41% | 0.73 | 123 | 45.1 | 100% | 4 | 75% |
-| random | 0.387 / 0.314 / 0.239 | 0.706 / 0.639 / 0.609 | 0.111 | 30% | 0.69 | 91 | 49.4 | 50% | 4.9 | 53% |
-| engagement | 0.260 / 0.186 / 0.173 | 0.704 / 0.625 / 0.579 | 0.090 | **58%** | **0.84** | **173** | 52.7 | 61% | 2.5 | 68% |
-| information | 0.325 / 0.242 / **0.160** | **0.368 / 0.318 / 0.201** | 0.094 | 28% | 0.71 | 83 | 82.4 | 10% | 6.3 | 42% |
+| random | 0.364 / 0.272 / 0.232 | 0.597 / 0.559 / 0.593 | 0.105 | 29% | 0.70 | 88 | 44.7 | 50% | 4.9 | 53% |
+| engagement | 0.316 / 0.216 / 0.188 | 0.763 / 0.685 / 0.624 | 0.092 | **57%** | **0.84** | **171** | 52.7 | 62% | 2.4 | 69% |
+| information | 0.293 / 0.301 / **0.177** | **0.363 / 0.336 / 0.237** | 0.096 | 26% | 0.71 | 77 | 79.7 | 11% | 6.4 | 42% |
 
-- **H2, H3 and H4 hold.** Squared error in `k`, information − engagement: −0.225 ± 0.053;
-  in `f`: −0.003 ± 0.009. Time in the task, engagement − fixed default: +16.8 ± 1.7 points.
-  Among people with at least 100 decisions in the fit, `k` RMSE is 0.112 under information
-  planning, against 0.34 to 0.78 under the others.
-- **H1 does not hold.** Squared error in γ, information − engagement: −0.001 ± 0.002. No
-  arm measures γ across the 128 people better than guessing the middle of its range
-  (RMSE 0.107).
+- **H2, H3 and H4 hold.** Squared error in `k`, information − engagement: −0.291 ± 0.072;
+  in `f`: −0.004 ± 0.013. Time in the task, engagement − fixed default: +16.1 ± 1.8 points.
+  Among people with at least 100 decisions in the fit, `k` RMSE is 0.101 under information
+  planning, against 0.36 to 0.78 under the others.
+- **H1 does not hold.** Squared error in γ, information − engagement: −0.000 ± 0.003. No
+  arm measures γ across the 128 people much better than guessing the middle of its range
+  (RMSE 0.107); the best, the engagement maximizer, has 0.092.
 - **γ is measured where a person gives start decisions, and not otherwise.** γ RMSE at
   300 ticks by the start decisions a person gave (people in each group):
 
   | start decisions | fewer than 50 | 50 to 99 | 100 to 199 | 200 or more |
   |---|---|---|---|---|
   | fixed default | 0.177 (42) | 0.109 (19) | 0.105 (34) | 0.028 (33) |
-  | random | 0.151 (65) | 0.104 (17) | 0.032 (23) | 0.009 (23) |
-  | engagement | 0.163 (36) | 0.120 (5) | 0.051 (17) | 0.025 (70) |
-  | information | 0.129 (70) | 0.048 (11) | 0.018 (26) | 0.006 (21) |
+  | random | 0.143 (67) | 0.082 (15) | 0.041 (24) | 0.008 (22) |
+  | engagement | 0.160 (38) | 0.141 (6) | 0.072 (15) | 0.018 (69) |
+  | information | 0.127 (74) | 0.042 (15) | 0.019 (23) | 0.004 (16) |
 
   At the same number of start decisions, information planning measures γ best, as it is
-  built to. But it keeps people out of the task, so 70 of its 128 people gave fewer than
-  50, where nothing measures γ. The engagement maximizer gave 70 people 200 or more. For γ,
+  built to. But it keeps people out of the task, so 74 of its 128 people gave fewer than
+  50, where nothing measures γ. The engagement maximizer gave 69 people 200 or more. For γ,
   keeping a person in the task is most of measuring them.
 - **What information planning costs** (95% t intervals over people). Against the
-  engagement maximizer: 30.2 points less time in the task [25.1, 35.3], P(start) −0.133
-  [−0.162, −0.103], 91 fewer start decisions [75, 106], and 29.6 more reward [16.1, 43.2],
-  from harder questions (a 42% target against 68%). Against the fixed default: 13.4 points
-  less time in the task [10.0, 16.8], with P(start) −0.022 [−0.052, +0.007].
-- **What each chose.** Information planning hid feedback before 90% of start decisions and
-  gave 180 end-of-set redo decisions per person, in sets of 6.3 questions. The engagement
-  maximizer chose short sets (2.5 questions; 2.1 for people with `k` up to 0.6, 2.8 above
-  1.0), easier questions, and feedback shown before 61% of start decisions.
+  engagement maximizer: 31.5 points less time in the task [26.2, 36.8], P(start) −0.133
+  [−0.165, −0.101], 94 fewer start decisions [78, 111], and 27.0 more reward [13.5, 40.5],
+  from harder questions (a 42% target against 69%). Against the fixed default: 15.4 points
+  less time in the task [11.4, 19.4], with P(start) −0.025 [−0.056, +0.006].
+- **What each chose.** Information planning hid feedback before 89% of start decisions and
+  gave 169 end-of-set redo decisions per person, in sets of 6.4 questions. The engagement
+  maximizer chose short sets (2.4 questions; 2.2 for people with `k` up to 0.6, 2.7 above
+  1.0), easier questions, and feedback shown before 62% of start decisions.
 
 #### The app's InfoController and reward planning, on the same people
 
-*`python -m experiments.controller_full --arms info_end,random_end,reward_end`*
+*2026-10-30, under V5 · `python -m experiments.controller_full --arms info_end,random_end,reward_end`*
 
 "Measuring against planning for reward" gave every simulated person γ 0.9 and `BOUND` 1.5,
 the values both planners and their fits assume, and fitted only `f` and `k`. Here the same
@@ -1968,9 +1990,9 @@ at 1.5.
   The fit's shadow learners take an end-of-set redo's reward as the person does
   (`GridShadow._extra_question`; at the person's own γ the shadow matches the person
   exactly).
-- People 0 to 89 ran on the server and 90 to 127 on the Mac. The server rebooted after 200
-  of its 270 runs; the 70 missing were re-run on both (`runs_*_end*.csv`; tasks are seeded
-  per person, so a re-run is the same run).
+- All 128 people ran on the server (`runs_server_end.csv`). People 96 to 127 also ran on
+  the Mac as a check; 30 to 32 of the 32 runs per arm produced the same data as the
+  server's, and the rest diverged after a near tie ("Reproducing every result").
 
 Claims fixed before the run, paired at 300 ticks: **K1**, squared error in `k`,
 information − reward planning, below zero beyond 2 SE; **K2**, the same against the fixed
@@ -1980,29 +2002,29 @@ beyond 2 SE; **K4**, P(start), information − reward planning, not below zero b
 | how settings were chosen | f RMSE at 100 / 200 / 300 | k RMSE at 100 / 200 / 300 | γ RMSE at 300 | P(start) | total reward | ticks away | start decisions |
 |---|---|---|---|---|---|---|---|
 | fixed default | 0.400 / 0.388 / 0.305 | 0.954 / 0.987 / 0.868 | 0.119 | 0.73 | 45.1 | 59% | 123 |
-| random | 0.360 / 0.307 / 0.407 | 1.002 / 0.836 / 0.796 | 0.127 | 0.66 | 36.3 | 77% | 69 |
-| for reward | 0.362 / 0.284 / 0.262 | 0.871 / 0.745 / 0.712 | 0.107 | 0.71 | 147.2 | 66% | 103 |
-| for information (`InfoController`) | 0.323 / 0.358 / 0.194 | **0.482 / 0.405 / 0.336** | 0.107 | 0.70 | 71.4 | 75% | 75 |
+| random | 0.398 / 0.298 / 0.371 | 0.982 / 0.827 / 0.792 | 0.124 | 0.66 | 36.7 | 77% | 70 |
+| for reward | 0.384 / 0.280 / 0.257 | 0.861 / 0.740 / 0.714 | 0.109 | 0.71 | 146.3 | 66% | 103 |
+| for information (`InfoController`) | 0.309 / 0.318 / 0.210 | **0.445 / 0.412 / 0.362** | 0.105 | 0.69 | 73.4 | 75% | 75 |
 
 - **All four claims hold.** Squared error in `k`, information − reward planning:
-  −0.379 ± 0.092; − fixed default: −0.621 ± 0.101. `f`: −0.029 ± 0.012 against reward
-  planning, so `f` is measured no worse (better, beyond 2 SE). P(start) −0.010
-  [−0.033, +0.014].
+  −0.359 ± 0.098; − fixed default: −0.626 ± 0.102. `f`: −0.020 ± 0.013 against reward
+  planning, so `f` is measured no worse. P(start)
+  −0.013 [−0.038, +0.011].
 - **Choosing for information measures `k` better at 100 ticks than any other way does at
-  300.** The median |`k` error| at 300 ticks is 0.067, against 0.29 to 0.57 for the others,
-  and among people with at least 100 decisions in the fit (39 to 70 per arm) `k` RMSE is
-  0.098 against 0.39 to 0.78. γ is measured the same under every arm.
+  300.** The median |`k` error| at 300 ticks is 0.083, against 0.29 to 0.57 for the others,
+  and among people with at least 100 decisions in the fit (38 to 69 per arm) `k` RMSE is
+  0.108 against 0.41 to 0.78. γ is measured about the same under every arm.
 - **It hides feedback and redoes misses at the end of the set.** Only 13% of its start
-  decisions followed a set with feedback shown (reward planning 90%), and it gave 160
-  end-of-set redo decisions per person (5 to 6 under the other two). It aimed at a 36%
+  decisions followed a set with feedback shown (reward planning 89%), and it gave 164
+  end-of-set redo decisions per person (about 6 under the other two). It aimed at a 37%
   chance of a right answer (reward planning 56%) and chose 6.0 questions per set on average
   (reward planning 7.4).
 - **The cost is in time away, not in starting** (descriptive, 95% t intervals over people).
-  Against reward planning, people were away 9.2 points more of the 300 ticks [+5.4, +13.0],
-  made 28 fewer start decisions [16, 39] and earned 76 less reward [55, 97], although each
-  start decision went the same way. Against the fixed default they started slightly less
-  often (−0.028 [−0.055, −0.001]) and were away 16 points more; against random choice they
-  started more often (+0.040 [+0.012, +0.069]).
+  Against reward planning, people were away 9.3 points more of the 300 ticks [+5.6, +12.9],
+  made 28 fewer start decisions [17, 39] and earned 73 less reward [53, 93], although each
+  start decision went about the same way. Against the fixed default they started less
+  often (−0.036 [−0.065, −0.006]) and were away 16 points more; against random choice they
+  started more often (+0.035 [+0.005, +0.065]).
 
 ### Planning with fitted γ and bound (2026-10-28)
 
@@ -2031,7 +2053,7 @@ with its own γ and bound, and scores settings by the information about all five
 
 </details>
 
-*`python -m experiments.controller_full`*
+*2026-10-30, under V5 · `python -m experiments.controller_full`*
 
 128 people from a seeded Latin hypercube over the ranges of the five-parameter recovery (a
 different seed). Each plays the app's task for 300 ticks twice on the same seed, once under
@@ -2048,32 +2070,33 @@ Claims fixed before the run, paired at 300 ticks:
 
 | RMSE at 100 / 200 / 300 ticks | app's controller | all five parameters |
 |---|---|---|
-| `f` | 0.402 / 0.213 / 0.214 | 0.312 / 0.201 / 0.202 |
-| `k` | 0.468 / 0.291 / 0.259 | 0.353 / 0.341 / 0.299 |
-| γ | 0.142 / 0.120 / 0.115 | 0.125 / 0.112 / 0.118 |
-| `BOUND` | 0.230 / 0.160 / 0.154 | 0.199 / 0.157 / 0.131 |
-| `T0` (s) | 0.123 / 0.107 / 0.111 | 0.128 / 0.129 / 0.109 |
+| `f` | 0.377 / 0.221 / 0.222 | 0.313 / 0.201 / 0.200 |
+| `k` | 0.429 / 0.292 / 0.273 | 0.351 / 0.340 / 0.280 |
+| γ | 0.143 / 0.121 / 0.116 | 0.126 / 0.114 / 0.117 |
+| `BOUND` | 0.225 / 0.163 / 0.160 | 0.197 / 0.156 / 0.131 |
+| `T0` (s) | 0.120 / 0.114 / 0.118 | 0.127 / 0.129 / 0.109 |
 
 - **F1, F2 and F3 do not hold.** At 300 ticks, squared error full − current was
-  +0.022 ± 0.020 for `k`, −0.005 ± 0.017 for `f` and +0.002 ± 0.003 for γ. The median
-  absolute errors are nearly equal (app's controller / full: `k` 0.066 / 0.069, `f`
+  +0.003 ± 0.017 for `k`, −0.010 ± 0.017 for `f` and +0.001 ± 0.003 for γ. The median
+  absolute errors are nearly equal (app's controller / full: `k` 0.063 / 0.064, `f`
   0.074 / 0.084), and the paired median difference in squared error is 0 for every
-  parameter. At 100 ticks the full controller was ahead for `f` (−0.072 ± 0.035) and `k`
-  (−0.097 ± 0.044), but no claim was fixed there, and the lead is gone by 200.
+  parameter. At 100 ticks the full controller was ahead for `f` (−0.049 ± 0.032) and `k`
+  (−0.058 ± 0.031), neither beyond 2 SE; no claim was fixed there, and the lead is gone by
+  200.
 - **F4 holds, and the full controller kept people engaged better** (descriptive): P(start)
-  +0.015 ± 0.013, total reward +11.6 ± 3.3 (77.0 against 65.3), share of ticks away
-  −4.3 ± 1.3 points, and +13.0 start decisions [+5.5, +20.5]. It aimed easier: a mean
+  +0.017 ± 0.012, total reward +12.0 ± 3.3 (77.2 against 65.2), share of ticks away
+  −4.6 ± 1.3 points, and +13.7 start decisions [+6.3, +21.2]. It aimed easier: a mean
   target of 43% right against 37%.
 - **More data, no better estimates.** The full controller's people gave more decisions (193
   against 144 at the median by 300 ticks), yet its estimates were no better. Two likely
   reasons, both untested. Its score spreads the information it seeks over γ, `BOUND` and
   `T0` as well as `f` and `k`. And easier targets make the redo cost, `0.15 · min(1/p, 8)`,
   vary less.
-- **It did not choose feedback by γ.** The controllers showed feedback before 99% (app's)
-  and 98% (full) of start decisions, because the redo prompts they favour (97 and 95% of
-  updates) are offered only with feedback on. The γ dependence of feedback ("Feedback by
+- **It did not choose feedback by γ.** Both controllers showed feedback before 99% of
+  start decisions, because the redo prompts they favour (97 and 96% of updates) are offered
+  only with feedback on. The γ dependence of feedback ("Feedback by
   γ") never came into play.
-- **The RMSEs here are far above the recovery's**, because 300 ticks give these people 105 to
+- **The RMSEs here are far above the recovery's**, because 300 ticks give these people 104 to
   118 start decisions on average (they are away 61 to 65% of the time), not 300. As under
   "Measuring costs no detectable reward", a few people with very few decisions dominate.
 
@@ -2096,7 +2119,7 @@ measures γ ("Feedback switched in blocks"). Two changes let a controller have b
   start's review load, as a redo does in the app. Off by default; no seeded output changes
   (`tests/test_end_redos.py`).
 
-**Design** (`python -m experiments.feedback_blocks`). 128 people from a seeded Latin
+**Design** (`python -m experiments.feedback_blocks`; re-run under V5 on 2026-10-30). 128 people from a seeded Latin
 hypercube over the five-parameter recovery's ranges, each playing the app's task for 300
 ticks under three controllers, paired on seed:
 - **current**: `InfoController` as the app ran it until 2026-10-29;
@@ -2116,27 +2139,27 @@ the run, paired at 300 ticks:
 
 | RMSE at 100 / 200 / 300 ticks | current | blocks | blocks_end |
 |---|---|---|---|
-| `f` | 0.404 / 0.223 / 0.219 | 0.378 / 0.227 / 0.230 | 0.371 / 0.216 / 0.224 |
-| `k` | 0.378 / 0.292 / 0.265 | 0.377 / 0.229 / 0.246 | 0.359 / 0.210 / 0.229 |
-| γ | 0.116 / 0.115 / 0.097 | 0.121 / 0.094 / 0.104 | 0.117 / 0.092 / 0.102 |
-| `BOUND` | 0.216 / 0.174 / 0.154 | 0.209 / 0.140 / 0.132 | 0.214 / 0.135 / 0.133 |
-| `T0` (s) | 0.131 / 0.113 / 0.109 | 0.120 / 0.109 / 0.119 | 0.124 / 0.107 / 0.118 |
+| `f` | 0.394 / 0.224 / 0.216 | 0.373 / 0.231 / 0.234 | 0.365 / 0.217 / 0.222 |
+| `k` | 0.337 / 0.321 / 0.264 | 0.366 / 0.216 / 0.234 | 0.356 / 0.207 / 0.228 |
+| γ | 0.116 / 0.116 / 0.098 | 0.117 / 0.089 / 0.098 | 0.117 / 0.094 / 0.102 |
+| `BOUND` | 0.215 / 0.175 / 0.153 | 0.209 / 0.141 / 0.137 | 0.209 / 0.133 / 0.131 |
+| `T0` (s) | 0.127 / 0.115 / 0.110 | 0.126 / 0.107 / 0.124 | 0.119 / 0.106 / 0.112 |
 
-- **E1 does not hold, narrowly.** End-of-set redos brought the redo decisions back (151
-  per person against 77 with blocks alone and 153 under current; 81 of the 151 at the end
-  of the set), and squared error in `k` fell by 0.0080 ± 0.0044 (1.8 SE).
-- **E2 does not hold.** γ was measured no better than under current (+0.0014 ± 0.0023).
-  The schedule barely ran: in 300 ticks the median person made 54 to 62 start decisions, so
+- **E1 does not hold.** End-of-set redos brought the redo decisions back (154 per person
+  against 79 with blocks alone and 154 under current; 82 of the 154 at the end of the set),
+  and squared error in `k` fell by 0.0030 ± 0.0027 (1.1 SE).
+- **E2 does not hold.** γ was measured no better than under current (+0.0012 ± 0.0024).
+  The schedule barely ran: in 300 ticks the median person made 54 to 63 start decisions, so
   about half never reached a second hidden block. The blocks experiment that sharpened γ
   had 300 start decisions and six hidden blocks per person.
 - **E3 and E4 hold.** `k` was no worse than under current (−0.018 ± 0.024), and P(start)
-  no lower (+0.011 ± 0.012).
-- **Descriptive.** End-of-set redos cost some time in the task: 7.4 ± 4.2 fewer start
-  decisions than current and 2.5 ± 1.4 points more time away. Blocks alone did not:
-  +1.0 ± 4.0 start decisions, and +10.2 ± 3.1 reward. The correlation of value and cost
+  no lower (+0.015 ± 0.012).
+- **Descriptive.** End-of-set redos cost some time in the task: 7.3 ± 4.6 fewer start
+  decisions than current and 2.4 ± 1.5 points more time away. Blocks alone did not:
+  +1.1 ± 3.8 start decisions, and +11.9 ± 3.1 reward. The correlation of value and cost
   stayed far from proportional (−0.43 to −0.51 over all decisions). End-of-set redos'
-  value varies more than mid-set ones' (sd 0.40 against 0.07 in a check at a 45% target,
-  where the carried error is the whole set's) and their cost a little less.
+  value varies more than mid-set ones' (sd 0.40 against 0.07 in a check under V4 at a 45%
+  target, where the carried error is the whole set's) and their cost a little less.
 
 ### A countdown on the redo prompt (2026-10-28)
 
@@ -2156,7 +2179,7 @@ they decide sooner and less consistently, and the striatum and pre-SMA carry the
   (`fastlik.neg_log_likelihood` takes a bound and a deadline per decision). Off by
   default; no seeded output changes (`tests/test_pressure.py`).
 
-**Design** (`python -m experiments.redo_pressure`). 64 people from a seeded Latin hypercube
+**Design** (`python -m experiments.redo_pressure`; re-run under V5 on 2026-10-30). 64 people from a seeded Latin hypercube
 over the five-parameter recovery's ranges and λ from 0.4 to 1.0. Each plays the app's task
 under `InfoController` for 300 start decisions plus their redo decisions, twice on one
 seed: with no countdown, and with the countdown on every redo prompt in alternate blocks
@@ -2170,32 +2193,32 @@ not. Claims fixed before the run:
 
 | | RMSE, no countdown | RMSE, countdown in blocks | squared error, countdown − none | bias with λ ignored |
 |---|---|---|---|---|
-| `f` | 0.069 | 0.078 | +0.0014 ± 0.0015 | −8.4 ± 2.3% |
-| `k` | 0.059 | 0.063 | +0.0005 ± 0.0012 | +1.8 ± 1.3% |
-| γ | 0.030 | 0.024 | −0.0003 ± 0.0003 | +0.7 ± 0.5% |
-| `BOUND` | 0.037 | 0.042 | +0.0003 ± 0.0004 | −8.6 ± 0.9% |
-| `T0` (s) | 0.037 | 0.027 | **−0.0006 ± 0.0002** | −41.8 ± 5.5% |
+| `f` | 0.068 | 0.074 | +0.0009 ± 0.0009 | −9.2 ± 2.4% |
+| `k` | 0.063 | 0.063 | −0.0001 ± 0.0013 | +1.5 ± 1.3% |
+| γ | 0.028 | 0.028 | −0.0000 ± 0.0003 | +1.3 ± 0.5% |
+| `BOUND` | 0.035 | 0.041 | +0.0004 ± 0.0004 | −8.6 ± 0.9% |
+| `T0` (s) | 0.035 | 0.027 | −0.0005 ± 0.0002 | −41.3 ± 5.5% |
 
 - **T1 holds: how a person responds to time pressure can be measured.** λ was recovered
-  with RMSE 0.036, bias +0.002 ± 0.005 and r 0.978. The largest error, 0.70 fitted as
+  with RMSE 0.035, bias +0.001 ± 0.004 and r 0.980. The largest error, 0.70 fitted as
   0.90, is a person who met one countdown prompt in the whole run; without them the RMSE is
-  0.026. The median person met 228.
+  0.024. The median person met 227.
 - **T2 holds**: the countdown cost `k` nothing detectable.
-- **T3 does not hold**: the bound was measured no better (+0.0003 ± 0.0004). `T0` was
-  measured better, beyond 2 SE (−0.0006 ± 0.0002), with no claim fixed for it.
-- **Ignoring the person's response biases the fit.** With λ held at 1, `f` came out 8% low,
-  the bound 9% low and `T0` 42% low, and −log L was worse by 41.7 at the median. A countdown
+- **T3 does not hold**: the bound was measured no better (+0.0004 ± 0.0004). `T0` was
+  measured a little better (−0.0005 ± 0.0002, 1.93 SE), with no claim fixed for it.
+- **Ignoring the person's response biases the fit.** With λ held at 1, `f` came out 9% low,
+  the bound 9% low and `T0` 41% low, and −log L was worse by 39.1 at the median. A countdown
   in the app would need λ in the fit.
 - **People who do not lower their bound lose their redos.** By true λ, the share of
-  countdown prompts that timed out was 3% (λ 0.4 to 0.55), 13%, 23% and 37% (λ 0.85 to 1.0).
-  The share that ended in a redo was 27%, 23%, 12% and 12%. A cautious person under a
+  countdown prompts that timed out was 3% (λ 0.4 to 0.55), 14%, 22% and 37% (λ 0.85 to 1.0).
+  The share that ended in a redo was 28%, 23%, 12% and 11%. A cautious person under a
   countdown corrects fewer misses, which in the simulator is how ability grows.
 
 ### Every parameter, every setting (2026-10-29)
 
-*`python -m experiments.controller_all`*
+*2026-10-30, under V5 · `python -m experiments.controller_all`*
 
-`FullInfoController` ("Planning with fitted γ and bound") showed feedback before 98% of
+`FullInfoController` ("Planning with fitted γ and bound") showed feedback before 99% of
 start decisions. The redo prompts it favours need feedback on, and it had no countdown to
 choose. `AllInfoController` (`experiments/controller_all.py`) plans with all six fitted
 parameters and chooses feedback, where redos are offered and the countdown by the same
@@ -2225,8 +2248,8 @@ Setup:
   uniformly from 0.4 to 1.0. Each plays the app's task for 300 ticks under
   `AllInfoController`.
 - The comparison arms are that result's saved runs of the same people on the same seeds,
-  under `InfoController` and `FullInfoController`. Neither offers a countdown, so λ plays
-  no part in them. Two of those runs were re-run with today's code and matched.
+  under `InfoController` and `FullInfoController`, both from the V5 re-run. Neither offers
+  a countdown, so λ plays no part in them.
 - This arm's data are fitted at 100, 200 and 300 ticks, all six parameters by maximum
   likelihood.
 - The simulated person sees an end-of-set score when feedback is hidden.
@@ -2249,50 +2272,51 @@ at 300 ticks:
 
 | RMSE at 100 / 200 / 300 ticks | `InfoController` | `FullInfoController` | `AllInfoController` | `DsInfoController` |
 |---|---|---|---|---|
-| `f` | 0.402 / 0.213 / 0.214 | 0.312 / 0.201 / 0.202 | 0.342 / 0.240 / 0.183 | 0.233 / 0.188 / 0.172 |
-| `k` | 0.468 / 0.291 / 0.259 | 0.353 / 0.341 / 0.299 | 0.525 / 0.396 / 0.308 | 0.450 / 0.368 / 0.293 |
-| γ | 0.142 / 0.120 / 0.115 | 0.125 / 0.112 / 0.118 | 0.119 / 0.107 / 0.095 | 0.133 / 0.113 / 0.099 |
-| `BOUND` | 0.230 / 0.160 / 0.154 | 0.199 / 0.157 / 0.131 | 0.179 / 0.205 / 0.201 | 0.192 / 0.156 / 0.123 |
-| `T0` (s) | 0.123 / 0.107 / 0.111 | 0.128 / 0.129 / 0.109 | 0.102 / 0.090 / 0.081 | 0.135 / 0.109 / 0.099 |
-| λ | | | 0.123 / 0.114 / 0.085 | 0.377 / 0.328 / 0.294 |
+| `f` | 0.377 / 0.221 / 0.222 | 0.313 / 0.201 / 0.200 | 0.394 / 0.225 / 0.196 | 0.271 / 0.291 / 0.273 |
+| `k` | 0.429 / 0.292 / 0.273 | 0.351 / 0.340 / 0.280 | 0.556 / 0.277 / 0.255 | 0.375 / 0.297 / 0.263 |
+| γ | 0.143 / 0.121 / 0.116 | 0.126 / 0.114 / 0.117 | 0.107 / 0.101 / 0.101 | 0.120 / 0.103 / 0.097 |
+| `BOUND` | 0.225 / 0.163 / 0.160 | 0.197 / 0.156 / 0.131 | 0.214 / 0.207 / 0.207 | 0.221 / 0.181 / 0.160 |
+| `T0` (s) | 0.120 / 0.114 / 0.118 | 0.127 / 0.129 / 0.109 | 0.106 / 0.103 / 0.098 | 0.130 / 0.104 / 0.095 |
+| λ | | | 0.120 / 0.095 / 0.090 | 0.365 / 0.321 / 0.266 |
 
-- **A1 does not hold.** γ's RMSE fell from 0.115 to 0.095, but the paired difference in
-  squared error, −0.0034 ± 0.0022, is 1.5 SE.
-- **A2 and A3 hold**, A2 only by its margin: squared error in `k` was +0.0315 ± 0.0235
-  higher, and P(start) changed by −0.007 ± 0.015.
-- **It hides feedback.** Feedback was shown before 14% of start decisions, against 99%
-  under `InfoController` and 98% under `FullInfoController`. It hid it more for people
-  with a high γ: shown before 24% of starts at γ 0.6 to 0.7, and 5% at 0.9 to 0.97. Of a
-  person's 171 redo decisions, 165 were at the end of the set and 115 under a countdown
-  (76 at 5 s, 27 at 3 s, 12 at 2 s).
-- **λ is measured** from those: r 0.90 and RMSE 0.085 over the 123 people with a fit (the
-  true λ has SD 0.18), and r 0.95 and RMSE 0.059 for the 108 with 20 or more timed redos.
-- **Not every parameter gains.** Against `InfoController`, `T0` was measured better
-  (−0.0046 ± 0.0024, 1.9 SE) and `f` a little (−0.012 ± 0.013). `k` (above) and `BOUND`
-  (+0.018 ± 0.014) were worse, neither beyond 2 SE. Two likely reasons, both untested. The
-  score spreads its information over six parameters, so `k` gets a smaller share. And a
-  timed redo measures λ · `BOUND`, so λ and the bound trade off.
+- **A1 does not hold.** γ's RMSE fell from 0.116 to 0.101, but the paired difference in
+  squared error, −0.0016 ± 0.0025, is 0.6 SE.
+- **A2 and A3 hold.** Squared error in `k` was −0.0089 ± 0.0174 (lower, within 2 SE), and
+  P(start) changed by −0.007 ± 0.014.
+- **It hides feedback.** Feedback was shown before 16% of start decisions, against 99%
+  under both `InfoController` and `FullInfoController`. It hid it more for people with a
+  high γ: shown before 27% of starts at γ 0.6 to 0.7, and 5% at 0.9 to 0.97. Of a person's
+  164 redo decisions, 157 were at the end of the set and 111 under a countdown (67 at 5 s,
+  30 at 3 s, 14 at 2 s).
+- **λ is measured** from those: r 0.89 and RMSE 0.090 over the 122 people with a fit (the
+  true λ has SD 0.18), and r 0.94 and RMSE 0.066 for the 106 with 20 or more timed redos.
+- **Not every parameter gains.** Against `InfoController`, `f`, `k` and `T0` were measured a
+  little better (−0.011 ± 0.013, −0.009 ± 0.017 and −0.003 ± 0.002) and `BOUND` worse
+  (+0.019 ± 0.015), none beyond 2 SE. A likely reason for the bound, untested: a timed redo
+  measures λ · `BOUND`, so λ and the bound trade off.
 - **Engagement held against `InfoController`, not against `FullInfoController`.** Against
-  `InfoController`: time away +1.2 ± 1.0 points, start decisions −3.5 ± 2.9, total reward
-  +17.8 ± 3.4. Against `FullInfoController`: 16.5 ± 3.4 fewer start decisions and 5.5 ± 1.1
+  `InfoController`: time away +1.6 ± 0.9 points, start decisions −4.9 ± 2.7, total reward
+  +16.1 ± 3.5. Against `FullInfoController`: 18.6 ± 3.9 fewer start decisions and 6.2 ± 1.3
   points more time away.
 
 The Ds arm:
-- **D1 and D2 do not hold; D3 holds.** Against all six, `k` changed by −0.011 ± 0.018. Against
-  `InfoController`, γ by −0.0036 ± 0.0022 (1.6 SE) and P(start) by −0.010 ± 0.014.
-- **So spreading the score over six parameters is not what cost `k`.** `k`'s RMSE was 0.293,
-  still above `InfoController`'s 0.259, though no `k` difference between any two arms here
-  reaches 2 SE. Every controller that plans with fitted γ and bound measured `k` a little
-  worse than `InfoController`, with feedback shown (`FullInfoController`) or hidden.
-- **It dropped most countdowns** (17 timed redos per person, against 115 under all six), so
-  λ was measured only where it had them: RMSE 0.044 and r 0.97 for the 47 people with 20
-  or more, 0.294 over all 121 fitted. `BOUND` was measured better than under all six
-  (−0.017 ± 0.011) and is the best of the four arms (0.123).
-- **It still hides feedback**, before 84% of start decisions (shown before 22% at γ 0.6 to
-  0.7, 10% at 0.9 to 0.97), with 153 of 159 redos at the end of the set.
-- **It cost some engagement.** Against `InfoController`: time away +3.2 ± 1.4 points and
-  9.5 ± 4.2 fewer start decisions (both 2.3 SE, no claim fixed), total reward +5.3 ± 3.8.
-  Against all six: total reward −12.5 ± 3.2.
+- **D1 and D2 do not hold; D3 holds.** Against all six, `k` changed by +0.008 ± 0.021. Against
+  `InfoController`, γ by −0.0035 ± 0.0025 (1.4 SE) and P(start) by −0.016 ± 0.013.
+- **Scoring on `f`, `k` and γ alone did not help `k`.** `k`'s RMSE was 0.263, against 0.255
+  under all six, 0.273 under `InfoController` and 0.280 under `FullInfoController`, and no
+  `k` difference between any two arms here reaches 2 SE. The two six-parameter planners
+  measured `k` a little better than `InfoController`, and `FullInfoController` a little
+  worse.
+- **It dropped most countdowns** (15 timed redos per person, against 111 under all six), so
+  λ was measured only where it had them: RMSE 0.060 and r 0.94 for the 41 people with 20
+  or more, 0.266 over all 119 fitted. `BOUND` was measured better than under all six
+  (−0.016 ± 0.011), though not as well as under `FullInfoController` (0.160 against
+  0.131).
+- **It still hides feedback**, before 84% of start decisions (shown before 25% at γ 0.6 to
+  0.7, 10% at 0.9 to 0.97), with 144 of 149 redos at the end of the set.
+- **It cost some engagement.** Against `InfoController`: time away +5.0 ± 1.4 points and
+  15.0 ± 4.3 fewer start decisions (3.6 and 3.4 SE, no claim fixed), total reward
+  +0.5 ± 3.6. Against all six: total reward −15.6 ± 4.0.
 
 ---
 
@@ -2388,7 +2412,7 @@ what happens when the person and the model differ.
 
 #### Non-decision time
 
-*2026-10-25, seeded · `python -m temporal recovery --mode t0 --reps 3`*
+*2026-10-25, seeded, and the same under V5 on 2026-10-29 · `python -m temporal recovery --mode t0 --reps 3`*
 
 One learner per run, 1200 recorded decisions (start decisions only, all warm), 3 reps per
 value, true `f = k = 0.8`. Each dataset is fitted twice, with `T0` pinned at 0 and with
@@ -2420,7 +2444,7 @@ value, true `f = k = 0.8`. Each dataset is fitted twice, with `T0` pinned at 0 a
 
 #### The person may not share the model's constants
 
-*2026-10-25 · `python -m experiments.misspecification`*
+*2026-10-30, under V5 · `python -m experiments.misspecification`*
 
 The fit holds the discount factor γ at 0.9, the TD learning rate α at 0.05, `SIGMA` at 0.7
 and `BOUND` at 1.5. Here each simulated person differs from the model in one of the four,
@@ -2442,49 +2466,50 @@ Bias of the analyst fit, (estimate − true) / true, mean ± SE of 15 fits:
 
 | person | bias in f | bias in k | bias in f / k | undecided |
 |---|---|---|---|---|
-| all defaults | +1 ± 1% | −1 ± 1% | +2 ± 1% | 6.2% |
-| γ = 0.5 | −73 ± 1% | +29 ± 4% | −79 ± 1% | 8.6% |
-| γ = 0.7 | −62 ± 1% | +16 ± 2% | −67 ± 1% | 8.3% |
-| γ = 0.8 | −47 ± 1% | +3 ± 1% | −49 ± 1% | 8.2% |
-| γ = 0.95 | +58 ± 1% | −4 ± 1% | +66 ± 2% | 6.7% |
-| γ = 0.99 | +161 ± 2% | −7 ± 4% | +190 ± 13% | 6.6% |
-| α = 0.01 | −34 ± 1% | −26 ± 4% | −5 ± 8% | 9.0% |
-| α = 0.025 | −14 ± 1% | −10 ± 1% | −3 ± 2% | 7.5% |
-| α = 0.1 | +6 ± 1% | +4 ± 1% | +2 ± 2% | 5.7% |
-| α = 0.2 | +9 ± 1% | +10 ± 2% | −0 ± 2% | 5.7% |
-| `SIGMA` = 0.5 | −2 ± 0% | −3 ± 1% | +1 ± 1% | 10.0% |
-| `SIGMA` = 0.6 | −1 ± 1% | −1 ± 1% | +0 ± 1% | 9.0% |
-| `SIGMA` = 0.85 | +1 ± 1% | +3 ± 2% | −2 ± 2% | 3.1% |
-| `SIGMA` = 1.0 | +5 ± 1% | +6 ± 2% | −0 ± 2% | 1.3% |
-| `BOUND` = 1.0 | +57 ± 2% | +71 ± 5% | −8 ± 2% | 0.5% |
-| `BOUND` = 1.25 | +21 ± 1% | +22 ± 2% | −1 ± 2% | 3.0% |
+| all defaults | +1 ± 1% | −0 ± 1% | +1 ± 1% | 6.2% |
+| γ = 0.5 | −73 ± 1% | +30 ± 3% | −79 ± 1% | 8.3% |
+| γ = 0.7 | −62 ± 1% | +15 ± 2% | −67 ± 1% | 8.4% |
+| γ = 0.8 | −47 ± 1% | +4 ± 1% | −49 ± 1% | 8.2% |
+| γ = 0.95 | +59 ± 1% | −4 ± 2% | +65 ± 2% | 6.6% |
+| γ = 0.99 | +163 ± 3% | −8 ± 4% | +193 ± 13% | 7.0% |
+| α = 0.01 | −34 ± 1% | −25 ± 4% | −7 ± 7% | 8.9% |
+| α = 0.025 | −14 ± 1% | −11 ± 1% | −4 ± 2% | 7.5% |
+| α = 0.1 | +7 ± 1% | +5 ± 1% | +2 ± 2% | 5.6% |
+| α = 0.2 | +9 ± 1% | +11 ± 2% | −1 ± 2% | 5.8% |
+| `SIGMA` = 0.5 | −2 ± 1% | −4 ± 1% | +2 ± 1% | 10.2% |
+| `SIGMA` = 0.6 | −1 ± 1% | −1 ± 1% | +0 ± 1% | 8.8% |
+| `SIGMA` = 0.85 | +1 ± 1% | +3 ± 2% | −1 ± 2% | 3.1% |
+| `SIGMA` = 1.0 | +4 ± 1% | +5 ± 2% | +0 ± 2% | 1.2% |
+| `BOUND` = 1.0 | +57 ± 2% | +70 ± 5% | −7 ± 2% | 0.5% |
+| `BOUND` = 1.25 | +21 ± 1% | +21 ± 2% | −0 ± 2% | 3.2% |
 | `BOUND` = 1.75 | −15 ± 0% | −15 ± 1% | −0 ± 1% | 10.2% |
-| `BOUND` = 2.0 | −27 ± 0% | −28 ± 1% | +2 ± 1% | 14.6% |
+| `BOUND` = 2.0 | −26 ± 0% | −28 ± 1% | +2 ± 1% | 14.5% |
 
 **The accumulator's constants keep `f / k` close.** `BOUND` and `SIGMA` are constants of the
 accumulator, and a wrong value for either changes `f` and `k` by about the same proportion.
-A bound of 1.0 instead of 1.5 makes `f` come out 57% and `k` 71% too high, and `f / k` 8%
+A bound of 1.0 instead of 1.5 makes `f` come out 57% and `k` 70% too high, and `f / k` 7%
 too low; from 1.25 to 2.0 the ratio stays within 2% of the truth. The share of undecided
-decisions also changes with the bound, from 0.5% at 1.0 to 14.6% at 2.0, so that share can
+decisions also changes with the bound, from 0.5% at 1.0 to 14.5% at 2.0, so that share can
 check the pinned bound against real data. `SIGMA` has little effect: from 0.5 to 1.0, `f`
-and `k` stay within 6% and their ratio within 2%, although the share of undecided decisions
-falls from 10.0% to 1.3%.
+and `k` stay within 5% and their ratio within 2%, although the share of undecided decisions
+falls from 10.2% to 1.2%.
 
 **γ, a constant of the learner, has the largest effect.** It changes the value that goes
 into the drift, and the ratio does not stay close. `f / k` comes out 49% too low at γ = 0.8
-and 66% too high at 0.95. The oracle fit is within 2% at every γ, so the whole error comes
+and 65% too high at 0.95. The oracle fit is within 2% at every γ, so the whole error comes
 from computing value with γ = 0.9. A person who discounts more steeply than 0.9 looks less
 sensitive to reward and more averse to effort than they are; a person who discounts less
 looks much more sensitive to reward. This puts a size on the confound of `f` with the
-discount factor ("Known limitations"). `k` is least precise at low γ (+29 ± 4% at 0.5),
-where such a person starts the fewest sets (31% of start decisions, against 49% at the
+discount factor ("Known limitations"). `k` is least precise at low γ (+30 ± 3% at 0.5),
+where such a person starts the fewest sets (30% of start decisions, against 49% at the
 defaults).
 
-**A wrong learning rate moves `f` and `k` together**: −34% and −26% at α = 0.01, +9% and
-+10% at 0.2. The ratio stays within 5% at every rate (−5 ± 8% at 0.01).
+**A wrong learning rate moves `f` and `k` together**: −34% and −25% at α = 0.01, +9% and
++11% at 0.2. The ratio stays within 7% at every rate (−7 ± 7% at 0.01).
 
 **On the single-`diff` task** (the same command; one learner, 1200 decisions, no redo
-decisions), two constants push `k` toward 0. One is a high γ: at 0.95 `k` comes out
+decisions; these numbers are the same under V5, since this task never hides feedback while
+someone works on a question), two constants push `k` toward 0. One is a high γ: at 0.95 `k` comes out
 57 ± 8% too low and is fitted as 0 in some runs, and at 0.99 it is fitted as 0 in every run
 while `f` comes out 242 ± 20% too high. The other is a slow learning rate: at α = 0.01 `k`
 comes out 51 ± 9% too low, fitted as 0 in some runs. A low γ biases `f` about as on the app's
@@ -2503,8 +2528,8 @@ whose cost varies more than at any other decision. All of these fits used γ = 0
   changing which way they lean. It is pinned at 1.5 in every fit except where it is fitted
   per person, and there it is recovered to RMSE 0.045 (r 0.988) with `f`, `k`, γ and `T0`
   free ("The bound can be fitted"). Pinning it at the wrong value costs `f` and `k`
-  together: a person whose bound is 1.0 gets `f` 57% and `k` 71% too high, though their
-  ratio stays within 8% ("The person may not share the model's constants").
+  together: a person whose bound is 1.0 gets `f` 57% and `k` 70% too high, though their
+  ratio stays within 7% ("The person may not share the model's constants").
 - **`T_DUR` is not a parameter.** It is where the analysis stops reading a decision; slow
   deciders are described by the bound and `T0`.
 - **γ can be fitted** ("Fitting the discount factor"), and α can be profiled, loosely
@@ -2523,7 +2548,7 @@ Drift is `f · value − k · cost`, so `f` is read from how decisions change wi
 - **Correlation, or too little variation in cost, costs precision instead**: more decisions
   for the same accuracy.
 
-*2026-10-25 · `python -m experiments.precision`*
+*2026-10-25, and the same under V5 on 2026-10-29 · `python -m experiments.precision`*
 
 The table gives the expected standard deviation of each estimate from 300 start decisions,
 from the Fisher information of the decisions at the true `f`, `k`. 16 people × 2 seeds,
@@ -2542,30 +2567,30 @@ about fourfold. That is why `InfoController` leans on redo prompts ("Planning to
 Before V4 the simulator also recorded cold starts, and the same table put start decisions
 alone at an SD of 0.140 for `k`; that row described data no person gives (`RETIRED.md`).
 
-**With γ, the bound and `T0` free as well** (2026-10-28,
+**With γ, the bound and `T0` free as well** (2026-10-30 under V5,
 `python -m experiments.precision_full`). The same quantity, computed from the 100 saved
 histories of the five-parameter recovery ("The bound can be fitted") with the Fisher
 information at the truth from the closed-form likelihood. Each person has 300 start
-decisions plus their redo decisions (434 median, 89 to 578), settings chosen by
+decisions plus their redo decisions (432 median, 93 to 578), settings chosen by
 `InfoController`, and γ, `BOUND` and `T0` vary across people, so this is not the design of
 the table above. Medians, with the 5th to 95th percentiles in brackets, over the 100
 people; no claim was fixed in advance:
 
 | decisions in the data | free | SD of f | SD of k | SD of γ |
 |---|---|---|---|---|
-| start decisions | `f`, `k` | 0.055 [0.037, 0.078] | 0.285 [0.191, 0.576] | |
-| start decisions | all five | 0.071 [0.044, 0.099] | **0.610** [0.438, 0.863] | 0.038 [0.004, 0.150] |
+| start decisions | `f`, `k` | 0.055 [0.037, 0.076] | 0.290 [0.192, 0.576] | |
+| start decisions | all five | 0.071 [0.044, 0.099] | **0.617** [0.429, 0.874] | 0.040 [0.004, 0.150] |
 | starts and redos | `f`, `k` | 0.035 [0.018, 0.060] | 0.038 [0.021, 0.076] | |
-| starts and redos | all five | 0.059 [0.041, 0.086] | **0.048** [0.024, 0.100] | 0.015 [0.004, 0.069] |
+| starts and redos | all five | 0.059 [0.041, 0.086] | **0.048** [0.024, 0.100] | 0.015 [0.004, 0.068] |
 
 - With all five parameters free, start decisions alone hardly measure `k`. Freeing γ, the
-  bound and `T0` doubles the SD of `k` from starts alone (×2.16, median), but raises it only
-  18% once redos are in the data.
-- With five parameters free, redos cut the SD of `k` about thirteenfold (0.610 to 0.048),
+  bound and `T0` more than doubles the SD of `k` from starts alone (×2.29, median), but
+  raises it only 19% once redos are in the data.
+- With five parameters free, redos cut the SD of `k` about thirteenfold (0.617 to 0.048),
   not fourfold.
 - The five-free SDs with redos agree with what the recovery measured. Their root mean square
-  over the 100 people is 0.063 for `f`, 0.058 for `k` and 0.034 for γ, against RMSEs of
-  0.062, 0.054 and 0.028.
+  over the 100 people is 0.062 for `f`, 0.058 for `k` and 0.033 for γ, against RMSEs of
+  0.058, 0.060 and 0.028.
 - γ's SD is largest for people with a low γ (correlation −0.61 with the true γ).
 
 The correlation of value and cost is still the number to re-check after any change to cost
@@ -2574,19 +2599,20 @@ did, can push it toward proportional (V1 cases in `RETIRED.md`).
 
 **Carrying prediction error into value** (2026-09-21) changes the correlation only a
 little. On the question-type task at the default setting, `f = k = 0.8`, 400 decisions,
-means over 8 seeds (2026-10-25, `python -m experiments.value_variation`):
+means over 8 seeds (2026-10-29 under V5, `python -m experiments.value_variation`; the
+feedback-on row is the V4 one exactly):
 
 | | corr(V(0), cost) | corr(δ, cost) | corr(value, cost) | sd of value, V(0) → with δ |
 |---|---|---|---|---|
 | feedback on | +0.10 | +0.19 | +0.20 | 0.259 → 0.313 |
-| feedback off | +0.12 | +0.18 | +0.22 | 0.247 → 0.316 |
+| feedback off | +0.10 | +0.19 | +0.22 | 0.227 → 0.294 |
 
 At a held setting the correlations are small and positive: carrying the error adds about
 0.1 to `corr(value, cost)`, and about 0.06 to the sd of value. Under V3 the same runs gave
 negative correlations (−0.29 to −0.34, `RETIRED.md`); the sign changed with the session fix,
 and the V3 explanation for it went with it. What matters for identification is the
-magnitude. At about 0.2 here, and 0.35 to 0.64 under random probing (above), cost is far
-from proportional to value, and `f` and `k` are recovered (RMSE 0.033 and 0.062 in the
+magnitude. At about 0.2 here, and 0.34 to 0.67 under random probing (above), cost is far
+from proportional to value, and `f` and `k` are recovered (RMSE 0.061 and 0.112 in the
 probed runs).
 
 ---
@@ -2597,7 +2623,7 @@ probed runs).
 
 - **With γ held fixed, `f` is confounded with the discount factor.** Under the continuing
   bootstrap `V(0) ≈ γ^(n−1)·E[r] / (1 − γ^n)`, so a wrong γ mostly rescales value and `f`
-  absorbs it: a person whose γ is 0.8 gets `f` 47% too low and `k` 3% too high. Fitting γ
+  absorbs it: a person whose γ is 0.8 gets `f` 47% too low and `k` 4% too high. Fitting γ
   removes this in simulation ("Fitting the discount factor"), but the app's fit still holds
   γ at 0.9, and so do most results here, the controller comparison included. `f` is also
   identified only up to `ACHIEVEMENT_SCALE`, which multiplies value. State γ (or that it was
@@ -2605,7 +2631,7 @@ probed runs).
 - **The reward is assumed in every fit the app runs.** Right answers are worth `1 − p`
   with the score shown and the fraction right with it hidden (decided on 2026-10-29, not
   tested: that what is shown is what pays). A person who values the fraction right with
-  the score shown gets `f` 46 to 54% too low even with γ
+  the score shown gets `f` 49 to 54% too low even with γ
   fitted ("Fitting the discount factor", robustness). Comparing the two by likelihood picks
   the right one for 63 of 64 simulated people and removes the bias ("Measuring the learning
   rate and the reward"), but only these two reward forms have been compared.
@@ -2632,12 +2658,13 @@ probed runs).
   bound only the 2% lapse mixture gives a fast decision any density, so a person whose
   non-decision time exceeds their own fastest decision cannot be fitted, and the bound has
   to move with the data. With few decisions, a fitted `T0` of 0 cannot be told apart from a
-  small positive value. In the five-parameter recovery, 6 of the 16 people whose true `T0`
+  small positive value. In the five-parameter recovery, 4 of the 16 people whose true `T0`
   was 0.06 s or less were fitted at 0, and no one with a larger `T0` was. `T0`'s standard
-  errors from the observed information run slightly narrow (89.2% coverage where 95% is
-  nominal) and give no interval at all for a fit at 0. Profile-likelihood intervals cover
-  the truth in 91% of all 100 fits, those at 0 included ("Profile-likelihood intervals",
-  under "The bound can be fitted"), so they are the ones to report.
+  errors from the observed information give no interval at all for a fit at 0, and run a
+  little narrow (91.6% coverage where 95% is nominal). Profile-likelihood
+  intervals cover the truth in 92% of all 100 fits, those at 0 included
+  ("Profile-likelihood intervals", under "The bound can be fitted"), so they are the ones
+  to report.
 - **Give-up times cannot measure the bound.** In seconds, a give-up time is inverse Gaussian
   with mean `patience · BOUND / μ` and shape `patience · BOUND² / SIGMA²`, and scaling
   `BOUND` by λ, patience by 1/λ² and the drift by 1/λ leaves both unchanged. So where the
@@ -2691,9 +2718,10 @@ probed runs).
 - **The prediction error is clipped at `±DELTA_CLIP` (1.0)** so `value` stays on a bounded
   grid. At the default setting it binds on 0.2 to 0.8% of start decisions with feedback shown
   and 0.7 to 0.8% with it hidden. With redo prompts in place of review it binds on 0.3 to
-  0.5% and 0.5 to 1.2% of start decisions, and on none of the redo decisions. Ranges are over
+  0.5% and 0.3 to 0.7% of start decisions, and on none of the redo decisions. Ranges are over
   four people, f, k = 0.8/0.8, 1.2/0.4, 0.6/1.2, 1.2/1.2, 2 seeds × 300 start decisions each
-  (2026-10-25, `python -m experiments.value_checks`).
+  (2026-10-29 under V5, `python -m experiments.value_checks`; only the redo-prompt,
+  feedback-hidden range changed from V4).
 - **Value and cost are discretized** (`VALUE_STEP`, `COST_STEP`) to keep the number of
   Fokker-Planck solves bounded. The closed-form likelihood does not need it; the simulator
   and the app's pyddm fit still round.
@@ -2733,8 +2761,8 @@ probed runs).
 8. **Improve the controller.** From 2026-10-11 to 2026-10-29 the app ran `InfoController`,
    and since then `AppController`, the same score over every setting the app has, which is
    not measured yet ("The app's controller"). `InfoController` measures `k` far better
-   than reward planning (RMSE 0.156 against 0.508 over 300 ticks, though the paired test
-   fixed in advance fell short of 2 SE) at no detectable cost in reward, and `f` no better
+   than reward planning (RMSE 0.156 against 0.632 over 300 ticks; the paired test fixed in
+   advance passes at 2.26 SE) at no detectable cost in reward, and `f` no worse
    ("Measuring costs no detectable reward"). What remains:
    - **Re-measure the reward controller under the current model.** On 2026-10-29 it was
      run against `InfoController`, the fixed default and random choice on the 128 hypercube
@@ -2745,13 +2773,13 @@ probed runs).
      best fixed setting given true parameters, and whether exploration probes cost reward.
    - **Which objective.** Total reward and engagement disagree on where to aim ("Which
      difficulty and whether to show feedback"). An engagement maximizer was built on
-     2026-10-29 ("Four controllers"): it kept people in the task for 58% of ticks against
+     2026-10-29 ("Four controllers"): it kept people in the task for 57% of ticks against
      41% at the fixed default, with short, easy sets. Information planning kept them there
-     for 28%. What is left: what the app's controller should trade between the two, and
+     for 26%. What is left: what the app's controller should trade between the two, and
      whether engagement with a floor on challenge serves a learner better.
-   - **γ needs start decisions.** Under every controller γ is measured to about 0.01 to
-     0.05 for people who give 100 or more start decisions and not at all below 50 ("Four
-     controllers"). Information planning, which measures γ best per decision, gives the
+   - **γ needs start decisions.** Under the three controllers that choose, γ is measured
+     to about 0.02 to 0.07 for people who give 100 to 199 start decisions, 0.02 or better
+     from 200, and not at all below 50 ("Four controllers"). Information planning, which measures γ best per decision, gives the
      fewest. The next thing to try is information planning with a floor on time in the
      task (its safety floor is only on sets started in a rollout), and a longer run.
    - **Feedback.** Under the current model, showing feedback raised engagement at every
@@ -2773,17 +2801,16 @@ probed runs).
    - **Plan with fitted γ and bound.** Built and compared on 2026-10-28 ("Planning with
      fitted γ and bound"): it kept people engaged better but did not measure `f`, `k` or γ
      better at 300 ticks. With all six parameters and the countdown and feedback as
-     settings ("Every parameter, every setting", 2026-10-29) it hid feedback before 86% of
-     start decisions and measured λ, but γ gained short of 2 SE and `k` and the bound lost
-     a little. Scored on `f`, `k` and γ only (Ds-optimal, same section) it dropped most
-     countdowns, measured the bound better and `k` no better, and cost some engagement.
-     With 384 settings, set length among them, the Ds-optimal planner measured `k` better
-     than `InfoController` over the same settings, just beyond 2 SE (squared error
-     −0.069 ± 0.034; RMSE 0.201 against 0.336, "Four controllers" and the section after
-     it; no claim fixed), and `f` and γ no worse. Over these settings, then, planning with
-     fitted γ and bound did not cost `k`. Why the earlier comparisons leaned the other way
-     (never beyond 2 SE) is not settled: the two planners also differ in their score and
-     in comparing settings on the same seeds.
+     settings ("Every parameter, every setting", 2026-10-29) it hid feedback before 84% of
+     start decisions and measured λ, but γ gained short of 2 SE, `k` gained a little and
+     the bound lost a little. Scored on `f`, `k` and γ only (Ds-optimal, same section) it
+     dropped most countdowns, measured the bound better than all six did and `k` no
+     better, and cost some engagement. With 384 settings, set length among them, the
+     Ds-optimal planner measured `k` a little better than `InfoController` over the same
+     settings (squared error −0.050 ± 0.031, 1.6 SE; RMSE 0.237 against 0.362, "Four
+     controllers" and the section after it; no claim fixed), and `f` and γ no worse. Over
+     these settings, then, planning with fitted γ and bound did not cost `k`, and none of
+     these comparisons finds a `k` difference beyond 2 SE either way.
    - **Feedback in blocks.** Tried on 2026-10-28 ("Feedback in blocks, with redos mid-set or
      at the end of the set"): with redos moved to the end of the set it kept the redo
      decisions and cost no `k`, but did not measure γ better in 300 ticks, where most people
@@ -2821,9 +2848,10 @@ probed runs).
 
 Every number in this README comes from code in this repo. Simulations save their results
 to `results/`, which is committed, and re-printing a table from the saved results
-(`--replot`) takes seconds. Re-running a simulation from scratch takes minutes to hours and
-gives the same results, because every run is seeded. Fits may differ slightly because of how
-pyddm's optimizer works.
+(`--replot`) takes seconds. Re-running a simulation from scratch takes minutes to hours and,
+on the same machine, gives the same results, because every run is seeded. Fits may differ
+slightly because of how pyddm's optimizer works. On a different kind of machine some runs
+come out differently (below).
 
 ### Setup
 
@@ -2838,8 +2866,12 @@ uv run pytest
 Each `python -m experiments.<name>` runs its simulation, saves `results/<name>/`, and prints
 the README's table for it. Add `--replot` to print the table from the saved results without
 running. Runs use all but one core; set `TEMPORAL_WORKERS` to use fewer, for example on a
-machine with less memory per core. Most take minutes. The controller comparison took about
-2 hours on 9 workers on 2026-10-25, and the misspecification sweep several.
+machine with less memory per core (about 1.2 GB per worker is safe). Most take minutes.
+Under V5 every result except `app_checks` was re-run on 2026-10-29 and 30 on a Linux server
+(Ryzen 9 3900X, 20 workers), all of them in about 17 hours. The longest were the
+misspecification sweep (3.6 h), `gamma_robustness`, `feedback_blocks`, `redo_pressure` and
+the end-of-set arms of `controller_full` (about 1.5 h each), and the controller comparison
+(1 h). `app_checks` ran on the Mac, since it times a plan there.
 
 | README result | command | results |
 |---|---|---|
@@ -2876,9 +2908,33 @@ machine with less memory per core. Most take minutes. The controller comparison 
 | The same with γ, the bound and `T0` free | `python -m experiments.precision_full` | `results/precision_full/` |
 | How often the error hits `DELTA_CLIP`, the start node's effort cost, and what the continuing bootstrap does to value | `python -m experiments.value_checks` | `results/value_checks/` |
 | The app's controller: the closed-form fit against pyddm's, λ recovery, plan time | `python -m experiments.app_checks` | `results/app_checks/` |
+| Seeded runs across machines (below; no simulation) | `python -m experiments.platform_check` | `results/platform_check/` |
 
 The `temporal recovery` sweeps print their tables as they finish. They have no `--replot`,
 but their CSVs are saved. To re-run everything, run every command in the table.
+
+**Across machines.** A seeded run gives the same result every time on one machine, but not
+always on another. On 2026-10-30 the Mac (Apple M5) re-ran `controllers`,
+`misspecification` and people 96 to 127 of `controller_full` and `controller_all`, which
+the server (x86 Linux) had run with the same code (`python -m experiments.platform_check`;
+the Mac's runs are in `results/platform_check/`):
+
+- **Runs with no planner, or with random settings, produced the same data on both.** So did
+  29 to 32 of the 32 runs in most planned arms. In the rest, the two machines' floating
+  point broke a near tie in a plan differently, and the runs went apart from there. The Ds
+  arm of `controller_all` diverged most (11 of 32), and so did misspecification's runs
+  with a wrong γ (25 of 90).
+- **On the same data, closed-form fits agreed to within 1e-7, but pyddm's did not**: they
+  differed by up to 0.04, and by 0.12 in one single-`diff` run. The regression tests'
+  fits pass on both machines, at their 1e-3 tolerance.
+- **One diverging run** (`controllers`, reward planning, f 0.2, k 0.6, seed 1), repeated
+  alone twice on each machine, gave each machine's own result exactly (180 recorded
+  decisions on the server, 133 on the Mac). Each machine is deterministic; they differ.
+- **For the two experiments run whole on both** (`controllers`, `misspecification`), the
+  machines' tables agree within their standard errors, and every claim fixed before the run
+  had the same verdict on both (P1 passes at 2.26 SE on the server and 2.33 on the Mac).
+  The saved results are all from the server. To extend a run, split it by person (`--people`,
+  `--tag`) rather than re-running people another machine ran.
 
 ### Paper figures
 
@@ -2899,7 +2955,7 @@ paper's conditions in short, and each experiment's docstring gives them in full.
 | 5 (`fig5`) | bias once γ is fitted | 3 people × 5 seeds (γ held, γ fitted), 3 people × 2 seeds (one other constant wrong), the 100 people of Figure 4 | `misspecification`, `gamma_profile`, `gamma_robustness`, `recovery_lhc` |
 | 6 (`fig6`) | what each shortcut in the fit costs | (a) as `fig4`; (b) f = k = 0.8, true `T0` 0 to 0.5 s × 3 seeds, 1200 start decisions; (c) 4 people × 3 seeds, 300 start decisions; (d) the 100 people of Figure 4 | `recovery_sweep`, `pipelines`, `precision_full` |
 | 7 (`fig7`) | difficulty and feedback | 5 people, each setting held for 300 ticks, 16 seeds; (c) γ 0.5 to 0.99, 32 seeds | `task_choice`, `gamma_feedback` |
-| 8 (`fig8lhc`) | four controllers, all five parameters fitted | 128 people from a Latin hypercube, 300 ticks under each: the fixed default, a random setting at each return, the engagement maximizer and information planning on f, k and γ, the last three over the same 384 settings | `controller_full` |
+| 8 (`fig8lhc`) | four controllers, all five parameters fitted: f and k error over time, γ error by start decisions, and the settings each chose with the time in the task it bought | 128 people from a Latin hypercube, 300 ticks under each: the fixed default, a random setting at each return, the engagement maximizer and information planning on f, k and γ, the last three over the same 384 settings | `controller_full` |
 | `fig8` | how well each controller measures k when every person has γ 0.9 and bound 1.5 | 32 people (4 × 4 grid × 2 seeds), 300 ticks, f and k fitted | `controllers` |
 | 9 (`fig9`) | planning with all five parameters | 128 people from a Latin hypercube, 300 ticks under each controller | `controller_full` |
 | S2 (`figS2`) | timed-out trials kept or dropped | as `fig4` | `recovery_sweep` |

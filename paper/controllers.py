@@ -5,7 +5,7 @@ settings measures k, person by person, and why (the spread of cost each collects
 costs in engagement. Both from
 results/controllers (`python -m experiments.controllers`). The 32
 people of the 4 x 4 grid x 2 seeds, question-type task, skips on, 300 ticks (start
-decisions in a session, or chances to come back while away), true f and k hidden; V4,
+decisions in a session, or chances to come back while away), true f and k hidden; V5,
 gamma 0.9, ACHIEVEMENT_SCALE 4, continuing bootstrap, T_DUR 7.0 s. Error
 bars in S5 are 2 SE over the 32 people (bootstrap for RMSE).
 
@@ -245,10 +245,12 @@ def fig8lhc():
     by maximum likelihood to the data recorded by each checkpoint. (a)-(b) RMSE of f and
     k; error bars 2 SE from a bootstrap over people (2000 resamples, seed 0). (c) γ RMSE at
     300 ticks by the start decisions a person gave in them (groups of fewer than 5 people
-    left out). (d) each person's |k error| at 300 ticks; hollow points gave fewer than 100
-    decisions to the fit; the bar is the median. (e)-(f) information minus each other arm,
-    P(start next set) and the share of the 300 ticks spent in the task, mean and 95% t
-    interval over people."""
+    left out). (d) what each chose, and the time in the task it bought: per person, the
+    share of start decisions after a set with feedback shown, and over the controller's
+    plans the share with redo prompts at the end of the set or mid-set, the mean target and
+    the mean questions per set (review rate and returning skipped questions are not
+    recorded). Each row on its own range; marker the median over people, bar the middle
+    half. Settings ordered by how far apart the two planners chose."""
     import glob
 
     fs.apply()
@@ -266,7 +268,8 @@ def fig8lhc():
           .set_index("person").sort_index() for a in order}
     for d in by.values():
         d["in_task"] = 1 - d.away
-    fig, axes = fs.figure(2, 3, width=10.2, height=6.6)
+    fig, axes = fs.figure(2, 3, width=10.2, height=8.2,
+                          gridspec_kw={"height_ratios": [1.0, 1.45]})
     idx = np.random.default_rng(0).integers(0, len(keep), size=(2000, len(keep)))
 
     # (a)-(b) RMSE over time
@@ -307,44 +310,70 @@ def fig8lhc():
     ax.set_ylabel(r"$\gamma$ RMSE")
     ax.set_ylim(bottom=0)
 
-    # (d) each person's |k error| at the last checkpoint
-    ax = axes[1, 0]
-    rng = np.random.default_rng(1)  # jitter only
-    for j, arm in enumerate(order):
-        d = by[arm]
-        err = (d[f"k_{last}"] - d.true_k).abs().to_numpy()
-        few = (d[f"rows_{last}"] < 100).to_numpy()
-        jit = rng.uniform(-0.2, 0.2, len(err))
-        col = style[arm][0]
-        ax.scatter(j + jit[~few], err[~few], s=12, color=col, edgecolors="black",
-                   linewidths=0.4, zorder=3)
-        ax.scatter(j + jit[few], err[few], s=12, facecolors="white", edgecolors=col,
-                   linewidths=0.9, zorder=3)
-        ax.plot([j - 0.32, j + 0.32], [np.nanmedian(err)] * 2, color="black", lw=2.2, zorder=4)
-    ax.set_xticks(range(len(order)), [labels[a] for a in order], fontsize=10, rotation=30,
-                  ha="right", rotation_mode="anchor")
-    ax.set_ylabel(f"|$k$ error|, {last} ticks")
-    ax.set_ylim(bottom=0)
+    # (d) what each controller chose, one wide panel: per person, the share of start
+    # decisions made after a set with feedback shown, and over each controller's plans the
+    # share with redo prompts at the end of the set and mid-set, the mean target and the
+    # mean questions per set; time in the task above them. Each row is drawn on its own
+    # range, marked at its ends. Settings are ordered by how far apart the two planners
+    # chose (|engagement − information| on that range). Median and middle half of people.
+    gs = axes[1, 0].get_gridspec()
+    for ax in axes[1]:
+        ax.remove()
+    ax = fig.add_subplot(gs[1, :])
+    fixed = by["fixed"]
+    fixed["target"], fixed["stages"] = 0.75, 4.0  # the default setting
+    fixed["redo_settings"], fixed["end_settings"] = 0.0, 0.0
+    for d in by.values():
+        d["mid_settings"] = d.redo_settings - d.end_settings
+    rows = {  # column, label, low end, high end, unit
+        "in_task": ("in_task", "Time in the task", 0.0, 1.0, "%"),
+        "fb": ("feedback_share", "Feedback shown before a start", 0.0, 1.0, "%"),
+        "end": ("end_settings", "Redos at the end of the set", 0.0, 1.0, "%"),
+        "mid": ("mid_settings", "Redos mid-set", 0.0, 1.0, "%"),
+        "target": ("target", "Target chance of a right answer", 0.2, 0.9, "%"),
+        "len": ("stages", "Questions per set", 2.0, 8.0, ""),
+    }
 
-    # (e)-(f) information minus each baseline, paired on person
-    base = order[:-1]
-    for ax, (col, name) in zip(axes[1, 1:], (("p_go", "P(start)"), ("in_task", "Time in task"))):
-        ax.axvline(0, color="black", lw=1.2, ls="--")
-        for j, arm in enumerate(base):
-            d = (by["info_fkg"][col] - by[arm][col]).dropna()
-            half = stats.t.ppf(0.975, len(d) - 1) * d.std(ddof=1) / np.sqrt(len(d))
+    def scaled(key, arm):
+        col, _, lo, hi, _ = rows[key]
+        return (by[arm][col].to_numpy(dtype=float) - lo) / (hi - lo)
+
+    settings = sorted((k for k in rows if k != "in_task"),
+                      key=lambda k: -abs(np.nanmedian(scaled(k, "engage"))
+                                         - np.nanmedian(scaled(k, "info_fkg"))))
+    keys = ["in_task"] + settings
+    ys = {k: 1.6 * i + (0.5 if i else 0) for i, k in enumerate(keys)}  # a gap under the outcome
+    for key in keys:
+        col, name, lo, hi, unit = rows[key]
+        y = ys[key]
+        for j, arm in enumerate(order):
+            v = scaled(key, arm)
+            v = v[~np.isnan(v)]
             c, _, mk = style[arm]
-            ax.errorbar(d.mean(), j, xerr=half, color=c, marker=mk, ms=7, mec="black",
-                        mew=0.6, capsize=0, elinewidth=1.6)
-        ax.set_ylim(len(base) - 0.5, -0.5)
-        ax.set_xlabel(f"{name}, difference")
-        ax.set_yticks(range(len(base)), [labels[a] for a in base] if col == "p_go" else [])
+            q1, med, q3 = np.percentile(v, [25, 50, 75])
+            yy = y + (j - 1.5) * 0.17
+            ax.plot([q1, q3], [yy, yy], color=c, lw=2.2, solid_capstyle="butt", zorder=2)
+            ax.plot(med, yy, marker=mk, ms=7, color=c, mec="black", mew=0.6, zorder=3, ls="")
+        def end(x):
+            return f"{x:.0%}" if unit == "%" else f"{x:g}"
+        ax.text(-0.012, y, end(lo), ha="right", va="center", fontsize=10)
+        ax.text(1.012, y, end(hi), ha="left", va="center", fontsize=10)
+        ax.text(0.0, y - 0.5, name, ha="left", va="bottom", fontsize=11)
+    ax.axhline((ys[keys[0]] + ys[keys[1]]) / 2 - 0.25, color="black", lw=0.8, ls=":")
+    ax.set_yticks([])
+    ax.set_ylim(ys[keys[-1]] + 0.45, -0.75)
+    ax.set_xlim(-0.02, 1.02)
+    ax.set_xticks([])
+    ax.spines["bottom"].set_visible(False)
+    ax.spines["left"].set_visible(False)
+    ax.set_xlabel("Each row's range, low to high", fontsize=11)
     handles, lab = axes[0, 0].get_legend_handles_labels()
     fig.legend(handles, lab, loc="upper center", bbox_to_anchor=(0.5, 1.0), ncol=4,
                fontsize=10, handlelength=2.8, columnspacing=1.2)
-    for ax, letter in zip(axes.ravel(), "abcdef"):
-        fs.panel_label(ax, letter)
-    fig.subplots_adjust(hspace=0.55, wspace=0.45, top=0.9)
+    for a_, letter in zip(list(axes[0]) + [ax], "abcd"):
+        fs.panel_label(a_, letter)
+    ax.texts[-1].set_position((-0.07, 1.0))
+    fig.subplots_adjust(hspace=0.45, wspace=0.45, top=0.9)
     fs.save(fig, out("fig8lhc_controllers"))
 
 

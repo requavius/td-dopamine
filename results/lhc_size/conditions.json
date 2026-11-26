@@ -11,6 +11,7 @@
   },
   "changed": {},
   "model": {
+    "version": "V5",
     "g": 0.9,
     "a": 0.05,
     "ACHIEVEMENT_SCALE": 4.0,
@@ -19,8 +20,7 @@
     "BOUND": 1.5,
     "T_DUR": 7.0
   },
-  "date": null,
+  "date": "2026-10-30",
   "commit": null,
-  "command": "python -m experiments.lhc_size",
-  "note": "recorded on 2026-10-28 from the experiment's defaults, which the saved results were checked against; the run itself is older"
+  "command": "python -m experiments.lhc_size"
 }

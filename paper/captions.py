@@ -362,7 +362,8 @@ def fig2():
 
 def fig3():
     return ("From a recorded human session (the decisions.jsonl named by $TEMPORAL_RECORD, "
-            "default data/decisions.jsonl), not a simulation.")
+            "default data/decisions.jsonl), not a simulation. Skips past 35 s are in the "
+            "fit but off the axis of (b).")
 
 
 def identifiability():

@@ -76,7 +76,7 @@ def fig4lhc():
     ax.set_xticks(xs, [label.replace(" (s)", "") for _, label in PARAMS], fontsize=10)
     ax.set_xlim(-0.6, len(PARAMS) - 0.4)
     ax.set_ylim(80, 100)
-    ax.set_ylabel("truth inside 95% interval (%)")
+    ax.set_ylabel("truth in 95% interval (%)")
     ax.legend(loc="lower left", fontsize=9, handletextpad=0.2, borderaxespad=0.2)
     ax.text(0.97, 0.04, f"n = {n}", transform=ax.transAxes, ha="right", va="bottom", fontsize=9)
     for ax, letter in zip(axes, "abcdef"):

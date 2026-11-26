@@ -97,9 +97,10 @@ class Simulation:
         return None, None
 
     # Work on a question until they answer or give up. True if they gave up.
-    def _gives_up(self, item, p_true, review):
+    # `lands_in`: steps until solving it would land as reward (persistence.conditions).
+    def _gives_up(self, item, p_true, review, lands_in=0):
         state, params = self.state, self.params
-        value, cost = conditions(p_true, state.stage_amt, state.slot_delta)
+        value, cost = conditions(p_true, state.stage_amt, state.slot_delta, params.g ** lands_in)
         solve = draw_solve_seconds(p_true)
         # A race in seconds: time needed to solve against time taken to give up.
         quit_at = (draw_quit_time(quit_drift(params.f, params.k, float(value), float(cost)))
@@ -111,7 +112,7 @@ class Simulation:
         state.persistence.append({
             "p": known, "rt": min(quit_at, solve), "skipped": gave_up,
             "stage_amt": state.stage_amt, "item": item, "review": review,
-            "delta": state.slot_delta,
+            "delta": state.slot_delta, "lands_in": lands_in,
             "episode_id": state.episodes + state.abandoned + 1,
         })
         return gave_up
@@ -217,7 +218,9 @@ class Simulation:
 
             p_item = success_prob(state, item)
             missed_new = False # a fresh question answered wrong, with the miss shown
-            if self.skips and self._gives_up(item, p_item, review):
+            # With feedback hidden it lands with the score, after the set's last slot.
+            wait = 0 if self.feedback else state.stage_amt - 1 - s
+            if self.skips and self._gives_up(item, p_item, review, wait):
                 if s == 0 and cold:
                     # Came back, looked at the first question and gave up: that is
                     # leaving. The set is abandoned and they are away again.

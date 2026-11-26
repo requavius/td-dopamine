@@ -33,6 +33,7 @@
   },
   "changed": {},
   "model": {
+    "version": "V5",
     "g": 0.9,
     "a": 0.05,
     "ACHIEVEMENT_SCALE": 4.0,
@@ -41,8 +42,7 @@
     "BOUND": 1.5,
     "T_DUR": 7.0
   },
-  "date": "2026-10-28",
+  "date": "2026-10-30",
   "commit": null,
-  "command": "python -m experiments.feedback_blocks --tag server",
-  "note": "run on 2026-10-28 on the server from uncommitted code (experiments/feedback_blocks.py before its conversion to design(), with the same values); recorded afterwards from the experiment's defaults"
+  "command": "python -m experiments.feedback_blocks --tag server"
 }

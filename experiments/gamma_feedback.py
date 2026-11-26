@@ -8,7 +8,7 @@ on γ. Figure 7 and feedback_grid measure it only at γ = 0.9.
 task_choice's task and people (question-type task, skips on, one setting held for each run
 of 300 ticks, review 0.25, skipped questions dropped, no controller), at all six targets,
 γ 0.5, 0.7, 0.8, 0.9, 0.95, 0.99, feedback shown and hidden, 32 seeds paired across γ,
-target and feedback. Current model (V4): ACHIEVEMENT_SCALE 4, continuing bootstrap,
+target and feedback. Current model (V5): ACHIEVEMENT_SCALE 4, continuing bootstrap,
 T_DUR 7.0 s. There are no redo prompts in this task, so every decision is a start.
 γ = 1 is left out: with the continuing bootstrap a value never stops growing.
 

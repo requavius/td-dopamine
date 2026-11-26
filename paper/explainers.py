@@ -104,9 +104,11 @@ def human_decisions(recs):
 
 
 def human_attempts(recs):
-    # As Session._load: answered = kept going that long; skipped or left = gave up.
+    # As Session._load: answered = kept going that long; skipped or left = gave up. Slot,
+    # feedback and the carried error go along, since a question's worth depends on them.
     raw = [{"p": r.get("p"), "rt": r.get("rt"), "skipped": r["node"] != "answer",
-            "stage_amt": r.get("stage_amt") or 4}
+            "stage_amt": r.get("stage_amt") or 4, "delta": r.get("delta"),
+            "slot": r.get("slot"), "feedback": r.get("feedback", True)}
            for r in recs if r["node"] in ("answer", "skip")
            or (r["node"] == "abandon" and r.get("screen") == "question" and r.get("rt") is not None)]
     return P.attempts_to_frame(raw)
@@ -294,7 +296,8 @@ def fig_patience():
         dens = np.exp(P.log_density(secs / pat, mu)) / pat
         ax.plot(secs, dens, color=colour, ls=ls, label=f"{pat:.1f} s")
     top = ax.get_ylim()[1]
-    for s in skipped["seconds"]:
+    seconds = skipped["seconds"]
+    for s in seconds[seconds <= secs[-1]]:  # the rest are in the fit, past the axis
         ax.plot([s, s], [0, -0.06 * top], color=fs.INK, lw=1.4, clip_on=False)
     ax.set_ylim(-0.08 * top, top)
     ax.spines["bottom"].set_position(("data", -0.08 * top))

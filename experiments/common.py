@@ -76,10 +76,12 @@ def _design_args(p):
 
 # The fixed constants a caption states besides an experiment's own conditions.
 def model_constants():
+    from temporal import MODEL_VERSION
     from temporal.model import accumulator as acc
     from temporal.model import value
     from temporal.model.params import UserParams
-    return {"g": UserParams.g, "a": UserParams.a, "ACHIEVEMENT_SCALE": value.ACHIEVEMENT_SCALE,
+    return {"version": MODEL_VERSION, "g": UserParams.g, "a": UserParams.a,
+            "ACHIEVEMENT_SCALE": value.ACHIEVEMENT_SCALE,
             "bootstrap": "continuing" if value.CONTINUING else "terminal",
             "SIGMA": acc.SIGMA, "BOUND": acc.BOUND, "T_DUR": acc.T_DUR}
 

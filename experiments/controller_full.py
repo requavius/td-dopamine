@@ -384,7 +384,7 @@ class FullInfoController(InfoController):
         mean, cov = ((PRIOR_MEAN, np.diag(PRIOR_SDS ** 2)) if self.map is None
                      else (self.map, self.cov))
         draws = np.clip(self.np_rng.multivariate_normal(mean, cov, size=DRAWS), DRAW_LO, DRAW_HI)
-        patience, pnote = estimate_patience(state, mean[0], mean[1])
+        patience, pnote = estimate_patience(state, mean[0], mean[1], float(mean[2]))
         self.est = Estimate(float(mean[0]), float(mean[1]), rows=rows,
                             raw=None if self.map is None else tuple(self.map),
                             t0=float(mean[4]), patience=patience,

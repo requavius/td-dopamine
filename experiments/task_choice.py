@@ -2,7 +2,7 @@
 
 Question-type task (`controller.run`), skips on, one setting held for each run of 300
 ticks (a tick is a start decision in a session, or a chance to come back while away),
-review rate 0.25, skipped questions dropped, no controller. Current model (V4): gamma
+review rate 0.25, skipped questions dropped, no controller. Current model (V5): gamma
 0.9, ACHIEVEMENT_SCALE 4, continuing bootstrap, T_DUR 7.0 s.
 
     a         five people, every target, feedback shown, 16 seeds paired across targets

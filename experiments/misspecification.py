@@ -117,8 +117,8 @@ class ShadowSimulation(Simulation):
         return out
 
     # Give-up records keep the analyst's carried error too, for the patience fit.
-    def _gives_up(self, item, p_true, review):
-        gave_up = super()._gives_up(item, p_true, review)
+    def _gives_up(self, item, p_true, review, lands_in=0):
+        gave_up = super()._gives_up(item, p_true, review, lands_in)
         self.state.persistence[-1]["delta_assumed"] = self.shadow_slot_delta
         return gave_up
 

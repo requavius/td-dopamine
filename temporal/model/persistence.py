@@ -22,12 +22,16 @@ SOLVE_SPREAD = 0.5   # lognormal sigma
 P_FLOOR = 1e-3
 
 
-# (value, cost) of carrying on with a question the person has chance `p` on. `delta` is
-# the prediction error carried out of the slot just left: how the last question went, if
-# they were shown how it went, moves what this one feels worth.
-def conditions(p, stage_amt, delta=0.0):
+# (value, cost) of carrying on with a question the person has chance `p` on. What solving
+# it adds is discounted to when it lands (since V5): `discount` is γ to the number of steps
+# until then, 1 when the outcome is shown at once and γ^(n−1−s) at slot s of a set played
+# with feedback hidden, where it lands with the score. `delta` is the prediction error
+# carried out of the slot just left: how the last question went, if they were shown how
+# it went, moves what this one feels worth. It has already landed, so it is not discounted.
+def conditions(p, stage_amt, delta=0.0, discount=1.0):
     p = np.clip(np.asarray(p, dtype=float), P_FLOOR, 1 - P_FLOOR)
-    value = ACHIEVEMENT_SCALE * p * (1 - p) / np.asarray(stage_amt, dtype=float) # what solving it adds
+    value = (np.asarray(discount, dtype=float) * ACHIEVEMENT_SCALE * p * (1 - p)
+             / np.asarray(stage_amt, dtype=float)) # what solving it adds, when it lands
     value = value + np.clip(np.asarray(delta, dtype=float), -DELTA_CLIP, DELTA_CLIP)
     cost = REPEAT_COST_SCALE * np.minimum(1.0 / p, MAX_REPEAT_ATTEMPTS) # the effort it takes
     return value, cost
@@ -75,16 +79,30 @@ def draw_solve_seconds(p):
     return median * math.exp(random.gauss(0.0, SOLVE_SPREAD))
 
 
-# One row per question worked on: value, cost, whether they gave up, seconds.
-def attempts_to_frame(attempts):
+# Steps until a question's worth lands: 0 when its outcome is shown at once, the slots left
+# in the set when feedback is hidden (it lands with the score). A simulated record says so
+# itself; an app record gives its slot and whether feedback was shown, and a question
+# after the score (slot = set length) is shown at once.
+def lands_in(a):
+    if a.get("lands_in") is not None:
+        return int(a["lands_in"])
+    n, s = a.get("stage_amt") or 4, a.get("slot")
+    if a.get("feedback", True) or s is None or s >= n:
+        return 0
+    return n - 1 - int(s)
+
+
+# One row per question worked on: value, cost, whether they gave up, seconds. `g` is the
+# discount factor the worth of each question is discounted by.
+def attempts_to_frame(attempts, g=0.9):
     # `p` is the chance as the environment knew it -- all a fit on a real person has.
     # Records without a time (an exit nobody saw) are left out.
     rows = [(a["p"], a["rt"], bool(a.get("skipped", False)), a.get("stage_amt") or 4,
-             float(a.get("delta") or 0.0))
+             float(a.get("delta") or 0.0), lands_in(a))
             for a in attempts
             if a.get("rt") is not None and a["rt"] > 0 and a.get("p") is not None]
-    df = pd.DataFrame(rows, columns=["p", "rt", "skipped", "stage_amt", "delta"])
-    value, cost = conditions(df["p"], df["stage_amt"], df["delta"])
+    df = pd.DataFrame(rows, columns=["p", "rt", "skipped", "stage_amt", "delta", "lands_in"])
+    value, cost = conditions(df["p"], df["stage_amt"], df["delta"], g ** df["lands_in"])
     return pd.DataFrame({"value": value, "cost": cost, "skipped": df["skipped"].to_numpy(dtype=bool),
                          "seconds": df["rt"].to_numpy(dtype=float)})
 

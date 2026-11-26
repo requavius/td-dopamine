@@ -7,3 +7,7 @@ from when people start work, and tune the task from the estimates.
     controller   choose task settings from the estimates
     app/         the playable task (desktop and web)
 """
+
+# The model version (RETIRED.md, "Model versions"). Every experiment saves it with its
+# conditions, so a results folder says which model produced it.
+MODEL_VERSION = "V5"

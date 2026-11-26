@@ -8,7 +8,7 @@ with a fixed redo-prompt setting (starts and redos), each until 300 start decisi
 recorded. Every recorded start is warm, as in the app: a stop ends the session and the
 cold start on coming back is never recorded. Until 2026-10-25 the simulator recorded cold
 starts too, and this table compared data with and without them (RETIRED.md, V3).
-Current model (V4): gamma 0.9, ACHIEVEMENT_SCALE 4, continuing bootstrap, T_DUR 7.0 s.
+Current model (V5): gamma 0.9, ACHIEVEMENT_SCALE 4, continuing bootstrap, T_DUR 7.0 s.
 
 README: the table in "How value and cost together decide what can be measured". Paper
 Figure 6d.
