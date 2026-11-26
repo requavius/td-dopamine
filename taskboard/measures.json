@@ -1,0 +1,61 @@
+{
+  "_about": "What each runnable script measures, for the dashboard's Simulations view. `saved` marks analyses that only read results already in results/ and simulate nothing.",
+  "groups": [
+    {
+      "name": "Parameter recovery",
+      "items": [
+        {"module": "experiments.recovery_lhc", "measures": "Joint recovery of f, k, γ, bound and T0 (100 subjects, Latin hypercube)"},
+        {"module": "experiments.recovery_sweep", "measures": "Recovery of f and k on a 4 × 4 grid, with and without censored trials"},
+        {"module": "experiments.precision", "measures": "Expected precision of f and k (Fisher information) by decision type"},
+        {"module": "experiments.precision_full", "measures": "Expected precision with all five parameters free", "saved": true},
+        {"module": "experiments.lhc_size", "measures": "Recovery as a function of data quantity; hierarchical pooling", "saved": true},
+        {"module": "experiments.lhc_profile", "measures": "Profile-likelihood intervals for the five-parameter fits", "saved": true},
+        {"module": "experiments.fit_factorial", "measures": "Contribution of each fitting component to recovery (factorial ablation)"},
+        {"module": "experiments.misspecification", "measures": "Bias in f and k under misspecified γ, α, σ or bound"}
+      ]
+    },
+    {
+      "name": "Discounting, learning rate and time pressure",
+      "items": [
+        {"module": "experiments.gamma_profile", "measures": "Identifiability of the discount factor γ (profile likelihood)"},
+        {"module": "experiments.gamma_robustness", "measures": "Robustness of the γ estimate to misspecified α, bound and reward"},
+        {"module": "experiments.gamma_sources", "measures": "Sources of information about γ"},
+        {"module": "experiments.gamma_blocks", "measures": "Recovery of γ under block-alternated feedback"},
+        {"module": "experiments.gamma_feedback", "measures": "Dependence of the feedback effect on γ"},
+        {"module": "experiments.alpha_reward", "measures": "Identifiability of the learning rate α and of the reward definition"},
+        {"module": "experiments.redo_pressure", "measures": "Recovery of bound scaling λ under redo deadlines"}
+      ]
+    },
+    {
+      "name": "Engagement",
+      "items": [
+        {"module": "experiments.task_choice", "measures": "Engagement and earnings as a function of target accuracy"},
+        {"module": "experiments.feedback_grid", "measures": "Effect of trial feedback on engagement across the f × k grid"},
+        {"module": "experiments.lockout", "measures": "Trial feedback and task abandonment in effort-averse subjects"},
+        {"module": "experiments.value_variation", "measures": "Sources of variance in value; correlation of value with cost"}
+      ]
+    },
+    {
+      "name": "Adaptive design",
+      "items": [
+        {"module": "experiments.controllers", "measures": "Six configuration policies compared on recovery and engagement (32 subjects)"},
+        {"module": "experiments.controller_full", "measures": "Five-parameter controllers compared on 128 subjects"},
+        {"module": "experiments.controller_all", "measures": "Controller over every task factor, against the information controller"},
+        {"module": "experiments.feedback_blocks", "measures": "Block-scheduled feedback as a controller factor"},
+        {"module": "experiments.app_checks", "measures": "Closed-form fit, λ recovery and planning time of the app's controller"},
+        {"module": "temporal.controller", "measures": "One subject under each controller (quick check)"}
+      ]
+    },
+    {
+      "name": "Diagnostics and figures",
+      "items": [
+        {"module": "temporal", "measures": "One simulated subject on the single-difficulty task (quick check)"},
+        {"module": "experiments.value_checks", "measures": "Prediction-error clipping and value-bootstrap checks"},
+        {"module": "experiments.intervals", "measures": "Confidence intervals for the controller and difficulty results", "saved": true},
+        {"module": "experiments.platform_check", "measures": "Reproducibility of seeded runs across macOS and Linux", "saved": true},
+        {"module": "paper", "measures": "Regenerate the paper's figures from saved results", "saved": true},
+        {"module": "pytest", "measures": "Regression test suite"}
+      ]
+    }
+  ]
+}

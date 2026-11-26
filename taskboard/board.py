@@ -23,6 +23,7 @@ back into that checkout. Standard library only.
 import argparse
 import ast
 import fcntl
+import io
 import json
 import os
 import re
@@ -32,6 +33,7 @@ import tempfile
 import threading
 import time
 import uuid
+import zipfile
 from concurrent.futures import ThreadPoolExecutor
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -236,8 +238,21 @@ def catalog(repo):
         entries.append({"module": "pytest", "summary": "the tests in tests/", "usage": ["uv run pytest"],
                         "options": []})
     entries.sort(key=lambda e: (not e["module"].startswith("experiments"), e["module"]))
+    plain = measures()
+    for e in entries:
+        e.update(plain.get(e["module"], {}))
     _CATALOG[repo] = (stamp, entries)
     return entries
+
+
+# What each script measures, in plain words (measures.json): module -> {measures, group, saved}.
+def measures():
+    try:
+        groups = json.loads((HERE / "measures.json").read_text())["groups"]
+    except (OSError, ValueError, KeyError):
+        return {}
+    return {i["module"]: {"measures": i["measures"], "group": g["name"], "saved": i.get("saved", False)}
+            for g in groups for i in g["items"]}
 
 
 # ---- the board
@@ -426,7 +441,7 @@ if command -v nvidia-smi >/dev/null; then nvidia-smi --query-gpu=utilization.gpu
         def jobish(args):
             toks = args.split()
             exe = os.path.basename(toks[0])
-            if "taskboard" in args:
+            if "taskboard" in args or "temporal.app." in args:  # the board and the app aren't runs
                 return False
             if exe == "uv":
                 return "run" in toks[1:3]
@@ -886,6 +901,74 @@ echo launched
         return {"now": now, "hosts": hosts, "tasks": tasks, "external": ext, "groups": groups,
                 "checkouts": self.checkouts(), "root": str(ROOT)}
 
+    # ---- checkouts from GitHub, and what runs wrote
+
+    def known(self, repo):
+        if repo not in {c["path"] for c in self.checkouts()}:
+            raise KeyError(repo)
+        return Path(repo)
+
+    def busy_in(self, repo):
+        with self.lock:
+            return any(t.get("repo") == repo and (t["status"] in LIVE or t["status"] == "queued")
+                       for t in self.tasks.values()) or any(
+                not x.get("ended") and str(x.get("cwd", "")).startswith(repo) for x in self.ext.values())
+
+    def add_checkout(self, ref):
+        """A worktree next to this repo at the newest commit of `ref` on origin."""
+        if not REF.fullmatch(ref) or ".." in ref:
+            raise ValueError(f"not a branch name: {ref}")
+        path = ROOT.parent / f"{ROOT.name}-{ref.replace('/', '-')}"
+        if str(path) in {c["path"] for c in self.checkouts()}:
+            return {"path": str(path), "message": f"{ref} is already checked out; use Update to pull it"}
+        git(ROOT, "fetch", "-q", "origin", ref)
+        git(ROOT, "worktree", "add", "-q", "-B", ref, str(path), f"origin/{ref}")
+        self._checkouts = (0, [])
+        return {"path": str(path), "message": f"checked out {ref} at {git(path, 'rev-parse', '--short', 'HEAD').strip()}"}
+
+    def update_checkout(self, repo):
+        """Pull the checkout's branch from GitHub, when nothing is running from it."""
+        path = self.known(repo)
+        if self.busy_in(repo):
+            raise ValueError("something is queued or running from this checkout; update it when that's done")
+        before = git(path, "rev-parse", "--short", "HEAD").strip()
+        git(path, "pull", "-q", "--ff-only")
+        after = git(path, "rev-parse", "--short", "HEAD").strip()
+        return {"message": f"already up to date at {after}" if before == after else f"updated {before} → {after}"}
+
+    def results(self, repo):
+        out = []
+        base = self.known(repo) / "results"
+        for d in sorted(base.iterdir()) if base.is_dir() else []:
+            if not d.is_dir():
+                continue
+            files = [p for p in d.rglob("*") if p.is_file()]
+            out.append({"name": d.name, "files": [str(p.relative_to(d)) for p in files][:200],
+                        "bytes": sum(p.stat().st_size for p in files),
+                        "mtime": max((p.stat().st_mtime for p in files), default=d.stat().st_mtime)})
+        return sorted(out, key=lambda r: -r["mtime"])
+
+    def results_zip(self, repo, name):
+        d = self.known(repo) / "results" / name
+        if "/" in name or name.startswith(".") or not d.is_dir():
+            raise KeyError(name)
+        buf = io.BytesIO()
+        with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
+            for p in sorted(d.rglob("*")):
+                if p.is_file():
+                    z.write(p, Path("results") / name / p.relative_to(d))
+        return buf.getvalue()
+
+
+REF = re.compile(r"[A-Za-z0-9._/-]{1,100}")
+
+
+def git(repo, *a):
+    r = subprocess.run(["git", "-C", str(repo), *a], capture_output=True, text=True, timeout=120)
+    if r.returncode:
+        raise ValueError((r.stderr or r.stdout).strip().splitlines()[-1] if (r.stderr or r.stdout).strip() else "git failed")
+    return r.stdout
+
 
 class Handler(BaseHTTPRequestHandler):
     board: Board
@@ -893,11 +976,13 @@ class Handler(BaseHTTPRequestHandler):
     def log_message(self, *a):
         pass
 
-    def reply(self, body, kind="application/json", code=200):
-        data = body.encode() if isinstance(body, str) else json.dumps(body).encode()
+    def reply(self, body, kind="application/json", code=200, headers=None):
+        data = body if isinstance(body, bytes) else body.encode() if isinstance(body, str) else json.dumps(body).encode()
         self.send_response(code)
         self.send_header("Content-Type", kind)
         self.send_header("Content-Length", str(len(data)))
+        for k, v in (headers or {}).items():
+            self.send_header(k, v)
         self.end_headers()
         self.wfile.write(data)
 
@@ -915,6 +1000,15 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply(catalog(repo))
         if url.path == "/api/log":
             return self.reply(self.board.log(q["id"][0]), "text/plain; charset=utf-8")
+        try:
+            if url.path == "/api/results":
+                return self.reply(self.board.results(q["repo"][0]))
+            if url.path == "/api/results/zip":
+                name = q["name"][0]
+                return self.reply(self.board.results_zip(q["repo"][0], name), "application/zip",
+                                  headers={"Content-Disposition": f'attachment; filename="{name}.zip"'})
+        except KeyError as e:
+            return self.reply({"error": f"unknown {e}"}, code=400)
         self.reply({"error": "not found"}, code=404)
 
     def do_POST(self):
@@ -946,10 +1040,16 @@ class Handler(BaseHTTPRequestHandler):
                     if name not in b.hosts or d.get("repo") not in {c["path"] for c in b.checkouts()}:
                         raise KeyError(name)
                     threading.Thread(target=b.sync_now, args=(name, d["repo"]), daemon=True).start()
+                case ["checkouts"]:
+                    return self.reply(b.add_checkout(str(d.get("ref", "")).strip()))
+                case ["checkouts", "update"]:
+                    return self.reply(b.update_checkout(d.get("repo", "")))
                 case _:
                     return self.reply({"error": "not found"}, code=404)
         except KeyError as e:
             return self.reply({"error": f"unknown {e}"}, code=400)
+        except (ValueError, subprocess.TimeoutExpired) as e:
+            return self.reply({"error": str(e)}, code=400)
         self.reply({"ok": True})
 
 

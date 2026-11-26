@@ -48,6 +48,27 @@ DEFAULTS = {
     "countdown": 0.0,        # seconds on every redo prompt; 0 for none
     "forced": "continue",
 }
+
+# What the controller may change, one switch per lever, all allowed by default. A lever
+# that is switched off keeps its current value: the controller plans only over settings
+# that match it there. Some settings can't coexist (redo prompts come without scheduled
+# review, and with feedback shown mid-set or hidden until the score), so holding one
+# lever can rule out values of another.
+LEVERS = {
+    "lever_target": ("Target accuracy", "probability correct that question selection aims for",
+                     lambda e: e.target_p),
+    "lever_stages": ("Set length", "2, 4, 6 or 8 questions", lambda e: e.stage_amt),
+    "lever_score": ("Score display", "shown, or hidden with the set paying the fraction correct",
+                    lambda e: e.show_score),
+    "lever_feedback": ("Trial feedback", "correct/incorrect shown after each answer, or withheld",
+                       lambda e: e.feedback),
+    "lever_review": ("Review schedule", "rate at which owed questions return; whether skips are included",
+                     lambda e: (e.review_rate, e.return_skipped)),
+    "lever_redos": ("Redo prompts", "mid-set, after the score, or a forced repeat",
+                    lambda e: (e.redo_prompts, e.end_redos, e.forced)),
+    "lever_countdown": ("Redo deadline", "none, 2, 3 or 5 s", lambda e: e.countdown if e.pressure else 0.0),
+}
+DEFAULTS.update({name: True for name in LEVERS})
 SETTINGS = tuple(DEFAULTS)
 
 # Version of the rules for rating and retiring. Older saves are replayed forward.
@@ -894,6 +915,12 @@ class Session:
             + ((e.review_rate != r) * 10 + (e.return_skipped != rs) * 10
                if not (redo or forced) else 0))
 
+    # The settings the controller may choose: those that keep every held lever where `env`
+    # has it. `env` itself always qualifies.
+    def allowed_candidates(self, env):
+        held = [key for name, (_, _, key) in LEVERS.items() if not getattr(self, "v_" + name).get()]
+        return tuple(e for e in APP_CANDIDATES if all(key(e) == key(env) for key in held))
+
     # What the controller is doing, for the panel: off, planning, or on and waiting for its
     # next plan, which comes at the start of a set once PLAN_EVERY start decisions have
     # passed since the last one (a saved controller keeps counting across launches).
@@ -922,6 +949,7 @@ class Session:
             return
         # The settings may have been moved by hand since the last plan.
         self.controller.env = self.current_environment()
+        self.controller.candidates = self.allowed_candidates(self.controller.env)
         # Copy now: the worker pickles later, while this thread keeps logging.
         self._plan_future = self.executor().submit(
             plan_in_worker, self.controller, copy.deepcopy(self.state), self.params)

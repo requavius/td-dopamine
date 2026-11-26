@@ -1,0 +1,8 @@
+:root { color-scheme: light dark; }
+body { font: 16px/1.6 system-ui, sans-serif; max-width: 40rem; margin: 3rem auto; padding: 0 1rem; }
+h1 { font-size: 1.6rem; }
+footer { margin-top: 3rem; font-size: .9rem; opacity: .7; }
+h2 { font-size: 1.2rem; margin-top: 2rem; }
+.button { display: inline-block; padding: .6rem 1.4rem; border-radius: .4rem; background: #2563eb; color: #fff; text-decoration: none; font-weight: 600; }
+.button:hover { background: #1d4ed8; }
+.note { font-size: .9rem; opacity: .75; }

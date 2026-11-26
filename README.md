@@ -106,13 +106,13 @@ activated `.venv`, plain `python` works too.
 
 ```bash
 uv run python -m temporal.app.desktop                                 # in a window; data in data/
-TEMPORAL_RESEARCHERS=you@example.com uv run python -m temporal.app.web # in a browser at http://127.0.0.1:8000
-TEMPORAL_PANEL=1 uv run python -m temporal.app.web                    # as a guest, with the dev panel
+TEMPORAL_LOCAL_ADMIN=you@example.com uv run python -m temporal.app.web # in a browser at http://127.0.0.1:8000, as a researcher
+uv run python -m temporal.app.web                                     # the same site as the public sees it
 ```
 
 The web app keeps only researchers' records until `TEMPORAL_COLLECT=1` ("On a website").
-With the dev panel open, "show the accumulator next to the task" draws the model's live
-prediction beside each start and redo decision.
+As a researcher, ticking "Show the live accumulator beside the task" under Fit draws the model's live
+prediction beside each question and each start and redo decision in Task.
 
 ---
 
@@ -751,13 +751,24 @@ time. The redo prompt waits too unless a countdown is set (below).
   controller").
 - **"Repeats"**, with redo prompts off, redoes every miss you are shown with no prompt
   (the simulator's `forced` review mode).
-- **The controller.** Tick **"controller sets every setting but the stage count"** and
-  `AppController` ("The app's controller") plans in a separate process every 5 start
-  decisions and moves the settings panel itself, with a line saying why: target, review
-  rate, feedback, skipped questions, redo prompts mid-set or after the score, the
-  countdown, "repeats", questions per set and the score display. With it off, they are
-  yours. Feedback, set length and the score display change from the next set. Showing the
-  stage count stays yours: nothing in the model represents it yet.
+- **The controller.** With **"Adaptive design"** on, `AppController`
+  ("The app's controller") plans in a separate process every 5 start decisions and moves
+  the settings itself, with a line saying why. It has seven levers (`LEVERS` in
+  `app/session.py`), each with its own switch: difficulty, questions per set, the score
+  display, feedback, mistakes coming back (review rate and skipped questions), redo prompts
+  (mid-set, after the score, or "repeats") and the redo countdown. All are on by default.
+  A lever switched off keeps its current value: the controller plans only over the
+  settings that match it there, so holding one can rule out values of another that can't
+  coexist with it (redo prompts come without scheduled review). Task configuration shows each
+  lever's current value and marks the settings the controller is managing. Feedback, set
+  length and the score display change from the next set. Showing the stage count stays
+  yours: nothing in the model represents it yet.
+- **Why the controller starts off.** `DEFAULTS` keep it off in the desktop app, on a local
+  install and in the tests: `AppController` is not measured ("The app's controller"), so
+  nobody gets an untested policy without choosing it, and the scripted app session in the
+  regression tests runs at fixed settings. The public site sets `TEMPORAL_CONTROLLER=1`,
+  so a new player there starts with it on and every lever allowed, and a player who turns
+  it off keeps it off.
 
 ### What is saved
 
@@ -814,30 +825,44 @@ not comparable with a later row. The rows are kept and still fit, since the drif
 
 ### On a website (`temporal/app/web.py`)
 
-`python -m temporal.app.web` serves the same task in a browser at `http://127.0.0.1:8000`.
-The browser only draws screens and times them. Every rule is `session.Session`'s, run on
-the server by a subclass that sends its screens to the page instead of Tk, so nothing about
-the task, the record or the inference is re-implemented.
+`python -m temporal.app.web` serves the project's site at `http://127.0.0.1:8000`: a
+dashboard with a sidebar, laid out after GitHub. Overview, Task and Data &
+consent are open to everyone, and so is Simulations: on the website it explains how to
+install the project and lists what each run measures; on a local install it is the
+taskboard. Researchers also get Fit (the estimate, the controller, the record, the export and
+the live accumulator) and Task configuration, and on a local install, Results.
+In Play the browser only draws screens and times them. Every rule is `session.Session`'s,
+run on the server by a subclass that sends its screens to the page instead of Tk, so
+nothing about the task, the record or the inference is re-implemented. The page is
+`temporal/app/static/index.html`, with its styles and scripts in `static/dash/`.
 
 **Data collection is off until it is approved.** Research with other people needs approval
 first, so by default (`TEMPORAL_COLLECT=0`) nobody else's data is kept:
 
-- The start screen shows the consent information (a **draft**, in
-  `temporal/app/static/index.html`, to be replaced with the approved wording) and offers two
-  ways in: **as a guest** or **with an email**.
+- The consent information has a page of its own, Data & consent (a **draft**, in
+  `temporal/app/static/index.html`, to be replaced with the approved wording). Play's start
+  screen is short and links to it.
 - **Guests are never saved.** Their record lives in a temporary folder that is deleted when
   they leave the page.
-- **Email** is accepted only for the addresses in `TEMPORAL_RESEARCHERS` (comma-separated):
-  the researchers, playing themselves. Their records are kept in `$TEMPORAL_DATA/<email>/`
-  (default `data/web/<email>/`), with the same `decisions.jsonl` / `state.json` /
-  `controller.pkl` as `data/`, and they see "dev stuff".
+- **Researchers** sign in (below) and play as themselves. Their records are kept in
+  `$TEMPORAL_DATA/<email>/` (default `data/web/<email>/`), with the same `decisions.jsonl` /
+  `state.json` / `controller.pkl` as `data/`.
 - With `TEMPORAL_COLLECT=1`, anyone may take part with an email after ticking the consent
   box. The first event of each session is a `consent` record with the email, whether they
   agreed, and `CONSENT_VERSION` (in `temporal/app/web.py`; bump it whenever the consent text
   changes).
 
-The email is not verified: anyone who types an address plays as that person. That is
-enough to keep one person's sessions together, but it is not a login.
+**Who is a researcher.** Typing an email never makes anyone a researcher. On the public
+site, Cloudflare Access signs researchers in: it guards `/admin/login` and
+`/api/admin/*`, and the app checks the token Access issues (its signature against the
+team's keys, the application's audience tag, its expiry, and that its email is in
+`TEMPORAL_RESEARCHERS`). `TEMPORAL_ACCESS_TEAM` and `TEMPORAL_ACCESS_AUD` name the team and
+the application. On your own computer `TEMPORAL_LOCAL_ADMIN=<email>` makes requests from
+that computer a researcher; never set it on a server, where the tunnel's requests come from
+the same machine. `tests/test_web_auth.py` checks that forged, expired and other
+applications' tokens are refused. A participant's email (with `TEMPORAL_COLLECT=1`) is
+still not verified: it keeps one person's sessions together, but it is not a login, and it
+can't be a researcher's address.
 
 How the web version behaves:
 
@@ -851,12 +876,24 @@ How the web version behaves:
   (another tab or device, same email) closes the first one the same way. A page left silent
   for 2 hours is closed as well. A server that dies without closing is caught on the next
   launch, as `unlogged`, the same as a crash on the desktop.
+- **Quit.** The Task view's Quit button ends the session. On a start prompt it is that
+  prompt's "I'm done": the same start decision, `GO` 0, its RT from the prompt's paint to
+  the click. Anywhere else it is leaving: an `abandon` like closing the page (from a
+  question, giving up on it, so it joins the persistence data), with `via: "quit button"`.
+  `tests/test_quit.py` checks both.
 - **Plans and fits run in one process pool** shared by all players.
-- **Dev stuff** (settings, behind the scenes, fit, export, and the switch for the live
-  accumulator) is shown to researchers only, or to everyone with `TEMPORAL_PANEL=1`.
+- **Fit and Task configuration** show the session open in Task (its settings, the fit, the
+  controller, the export, and the switch for the live accumulator). Researchers see them,
+  or everyone with `TEMPORAL_PANEL=1`. Switching views doesn't end the session, but a
+  decision's clock keeps running while another view is up.
 - **The live accumulator** (`app/live.py`) shows what the model predicts for the start or
-  redo decision on screen. On the web it sits beside the task once its box is ticked in dev
-  stuff; on the desktop it opens from the "live model view" button. It draws the bounds,
+  redo decision on screen, and on the web, for the question on screen too: the accumulator
+  that builds toward giving up on it (`persistence.py`), with one bound, drift
+  `k·cost − f·value` from the question's value and cost as the persistence fit computes
+  them, time in units of the person's patience, the predicted give-up times, and the
+  predicted chance of having given up by now. Answering first ends it. On the web it sits
+  beside the task once its box is ticked under Fit; on the desktop it opens from the
+  "live model view" button, for decisions only. It draws the bounds,
   the mean drift `f·value − k·cost`, the predicted RT densities at each bound, and sample
   paths that run in real time on the person's clock, then marks their actual choice and RT.
   It uses the controller's estimate, or the prior `(0.8, 0.8)` until there is one. Its paths
@@ -884,13 +921,25 @@ Two more variables matter on a public server. `TEMPORAL_WORKERS` sets how many p
 run plans and fits (default: all cores but one). `TEMPORAL_MAX_GUESTS` caps how many guests
 can play at once (default: no cap); anyone past the cap is asked to try again later.
 
-**The public copy** runs on the lab server at `play.getstuffdone.software`, linked from the
-project page at `getstuffdone.software`. It is guest-only: `TEMPORAL_RESEARCHERS` is left
-unset there, because emails are not verified and anyone could type a researcher's address.
-It runs as a systemd user service with `TEMPORAL_WORKERS=3` and `TEMPORAL_MAX_GUESTS=8`,
-listening on 127.0.0.1 only, and a Cloudflare Tunnel (`cloudflared`) carries outside
-traffic to it, so no port is open on the server's network. The service files are in
-`deploy/`.
+**The public copy** is the site at `getstuffdone.software`, on the lab server. It runs as a
+systemd user service with `TEMPORAL_WORKERS=3` and `TEMPORAL_MAX_GUESTS=8`, listening on
+127.0.0.1 only, and a Cloudflare Tunnel (`cloudflared`) carries outside traffic to it, so
+no port is open on the server's network. The researchers' addresses and the Access
+settings are in `~/.config/temporal/web.env` on the server, not in the repo. The service
+files are in `deploy/`.
+
+**Generating data runs on people's own computers, never on the server.** The server runs
+the game only. Simulations, on the website, gives the one-line installer,
+`curl -LsSf https://getstuffdone.software/install.sh | sh` (`static/install.sh`; macOS and
+Linux, Windows through WSL). It installs uv if it is missing, clones the `live` branch into
+`~/temporal-lab`, runs `uv sync`, and writes a `temporal-lab` command. That command starts
+the taskboard and this app on 127.0.0.1 with `TEMPORAL_LOCAL_ADMIN=you`, and opens
+Simulations, where the Simulation menu lists each script by what it measures, grouped by
+topic (`taskboard/measures.json`; `saved` marks analyses that only read results already
+in `results/`). Results lists what runs wrote to `results/`
+and downloads a folder as a zip. Nothing is sent anywhere. The app passes requests to the
+board only for a researcher, and only JSON posts from its own pages, so another site can't
+start a run through the browser.
 
 The server runs a clone of this repo at the newest commit on the `live` branch. To
 update the website, push to `live` (`git push origin main:live`). Every 10 minutes
@@ -2744,6 +2793,17 @@ probed runs).
      does not switch feedback on a block schedule.
 9. **Online re-estimation.** Parameters drift within a session with fatigue, mood and
    boredom, so the controller must track them rather than fit once.
+10. **Choices between activities, from the dashboard.** The task now runs inside a
+   dashboard, with other views (Fit, Task configuration, Data & consent) one click away
+   and the browser's other tabs one more. Leaving the task for another view or tab
+   mid-session is a choice between two activities, made at a measurable moment, and
+   returning is a decision to resume; both are informative about the value of the task
+   relative to its alternative. None of it is recorded yet: switching views keeps the
+   session open with its clock running. Recording view changes and tab visibility
+   (`visibilitychange`) with their times would give a second decision node, the task
+   against an alternative, for the same accumulator. Fitting it needs a value for the
+   alternative, which the model does not have, and the records must stay what the app
+   can observe.
 
 ### Deferred, but kept in view
 
@@ -2911,8 +2971,10 @@ python -m temporal recovery --mode reseeded      # recovery from four learners a
 
 Everything above runs from a terminal, and that stays the way to reproduce a result.
 `taskboard/` is an optional dashboard over the same commands, for anyone who would rather
-not type them, or who wants to see how far a long run has got. A run started from it is the
-same `python -m` command, run from the repo root, and it saves `results/<name>/` as before.
+not type them, or who wants to see how far a long run has got. Installed with
+`temporal-lab`, it is the dashboard's Simulations view ("On a website"); on its own it
+serves its own page. A run started from it is the same `python -m` command, run from the
+repo root, and it saves `results/<name>/` as before.
 
 ```bash
 uv run python -m taskboard        # then open http://127.0.0.1:8765
@@ -2996,6 +3058,8 @@ tests/              seeded regression tests (golden.json), the session rule (tes
                     taskboard's log and catalog reading (test_taskboard.py)
 RETIRED.md          results from earlier model versions, and ones later measurements replaced
 Dockerfile, fly.toml   hosting the web app; data in a volume at /data
+deploy/                the public site on the lab server: systemd units, web.sh (deploys `live`)
+taskboard/measures.json  what each script measures, for the Simulations view
 data/               human session records (gitignored)
 assets/             figures the README shows
 ```

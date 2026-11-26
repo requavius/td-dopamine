@@ -15,6 +15,13 @@ from .. import fastlik
 from ..controller import PRIOR
 from ..inference import LAM_PRIOR
 from ..model.accumulator import BOUND, DT, SIGMA, T_DUR, initiation_drift, solution
+from ..model.params import PATIENCE
+from ..model.persistence import conditions, log_density, log_survival, quit_drift
+
+try:  # the give-up discount (V5): a question's worth discounted to when it lands
+    from ..model.persistence import lands_in
+except ImportError:
+    lands_in = None
 
 BIN = 0.05  # seconds per point of the RT densities sent to the frontend
 
@@ -57,6 +64,43 @@ def model_view(session, decision):
         "sigma": SIGMA, "bound": round(bound, 3), "t_dur": t_dur, "bin": BIN,
         "p_go": p_go, "p_no": p_no, "p_undecided": p_und,
         "top": _binned(top, n).round(5).tolist(), "bottom": _binned(bottom, n).round(5).tolist(),
+    }
+
+
+# The question on screen: the accumulator that builds toward giving up on it (persistence.py).
+# One bound, at BOUND; drift k·cost − f·value, from the question's value and cost as the
+# persistence fit computes them (with the give-up discount, worth discounted by γ 0.9 to
+# when it lands); time in units of the person's patience. Answering ends it, so an answer
+# is a time it never got to.
+GAMMA = 0.9
+QUESTION_SECONDS = 60.0  # how far ahead the give-up density is drawn, at most
+
+
+def question_view(session):
+    rec = session.question_record()
+    f, k, _, _, note = current_estimate(session)
+    est = getattr(session.controller, "est", None)
+    patience = float(getattr(est, "patience", None) or PATIENCE)
+    # The question's value and cost as the persistence fit computes them.
+    args = (rec["p"], rec["stage_amt"], rec.get("delta") or 0.0)
+    value, cost = conditions(*args, GAMMA ** lands_in(rec)) if lands_in else conditions(*args)
+    value, cost = float(value), float(cost)
+    mu = float(quit_drift(f, k, value, cost))
+    p_ever = 1.0 if mu > 0 else float(np.exp(2 * mu * BOUND / SIGMA**2))
+    seconds = np.arange(BIN, QUESTION_SECONDS + BIN / 2, BIN)
+    survival = np.exp(log_survival(seconds / patience, mu))
+    # Stop the axis once 98% of eventual give-ups have happened (at least 10 s).
+    done = 1 - survival >= 0.98 * p_ever
+    t_max = float(max(10.0, seconds[np.argmax(done)] if done.any() else QUESTION_SECONDS))
+    keep = seconds <= t_max
+    density = np.exp(log_density(seconds[keep] / patience, mu)) / patience
+    return {
+        "node": "question", "seq": session.seq, "p_right": float(rec["p"]),
+        "value": value, "cost": cost, "f": f, "k": k, "patience": patience,
+        "note": note if est is not None else note + f"; patience {patience:.0f}s default",
+        "drift": mu, "sigma": SIGMA, "bound": BOUND, "t_dur": round(t_max, 2), "bin": BIN,
+        "density": np.nan_to_num(density).round(5).tolist(),
+        "survival": survival[keep].round(4).tolist(), "p_ever": p_ever,
     }
 
 
