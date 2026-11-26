@@ -1,0 +1,17 @@
+# The public, guest-only copy of the task (play.getstuffdone.software). A systemd user
+# service on the server: copy to ~/.config/systemd/user/. It listens on 127.0.0.1 only;
+# cloudflared-temporal.service carries outside traffic to it.
+[Unit]
+Description=temporal: the public guest-only task (play.getstuffdone.software)
+After=network-online.target
+
+[Service]
+WorkingDirectory=%h/temporal-web
+Environment=TEMPORAL_DATA=%h/temporal-web-data TEMPORAL_COLLECT=0 TEMPORAL_PANEL=0
+Environment=TEMPORAL_WORKERS=3 TEMPORAL_MAX_GUESTS=8 PYTHONUNBUFFERED=1
+ExecStart=%h/.local/bin/uv run --frozen --no-sync python -m temporal.app.web --host 127.0.0.1 --port 8010
+Restart=on-failure
+MemoryMax=6G
+
+[Install]
+WantedBy=default.target

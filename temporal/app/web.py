@@ -39,6 +39,10 @@ COLLECT = os.environ.get("TEMPORAL_COLLECT", "0") == "1" # keep records of conse
 RESEARCHERS = {e.strip().lower() for e in os.environ.get("TEMPORAL_RESEARCHERS", "").split(",")
                if e.strip()}
 PANEL = os.environ.get("TEMPORAL_PANEL", "0") == "1" # dev stuff for every player
+# Fit and plan processes; 0 means all but one core. Set lower on a shared server.
+WORKERS = int(os.environ.get("TEMPORAL_WORKERS", 0)) or max(1, (os.cpu_count() or 2) - 1)
+# Guests playing at once; 0 means no limit. A public server needs one.
+MAX_GUESTS = int(os.environ.get("TEMPORAL_MAX_GUESTS", 0))
 CONSENT_VERSION = 1 # bump when the consent text in web/index.html changes
 IDLE_SECONDS = 2 * 3600 # a page silent this long is taken as closed
 PAGE = Path(__file__).parent / "static" / "index.html"
@@ -59,7 +63,7 @@ def shared_pool():
     global _pool
     with _pool_lock:
         if _pool is None:
-            _pool = ProcessPoolExecutor(max_workers=max(1, (os.cpu_count() or 2) - 1))
+            _pool = ProcessPoolExecutor(max_workers=WORKERS)
         return _pool
 
 
@@ -336,6 +340,13 @@ def config():
 def open_session(body: Open):
     if body.email is None:
         email, researcher = None, False
+        if MAX_GUESTS:
+            with _players_lock:
+                playing = sum(1 for k, p in _players.items() if k.startswith("guest-")
+                              and p.app is not None and not p.app.closed)
+            if playing >= MAX_GUESTS:
+                raise HTTPException(503, "Too many people are playing right now. "
+                                         "Please try again in a few minutes.")
         key = "guest-" + uuid.uuid4().hex
     else:
         email = body.email.strip().lower()

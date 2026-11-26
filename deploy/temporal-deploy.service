@@ -1,0 +1,7 @@
+# Runs deploy/web.sh once; temporal-deploy.timer starts it every 10 minutes.
+[Unit]
+Description=temporal: deploy the live branch to the public website if it moved
+
+[Service]
+Type=oneshot
+ExecStart=%h/temporal-web/deploy/web.sh

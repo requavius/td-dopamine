@@ -880,6 +880,25 @@ fly ssh sftp get /data -r ./data-from-fly   # download the records
 Anywhere else, build the `Dockerfile`, mount a persistent volume at `/data`, and set the
 same environment variables. It listens on `$PORT` (default 8000).
 
+Two more variables matter on a public server. `TEMPORAL_WORKERS` sets how many processes
+run plans and fits (default: all cores but one). `TEMPORAL_MAX_GUESTS` caps how many guests
+can play at once (default: no cap); anyone past the cap is asked to try again later.
+
+**The public copy** runs on the lab server at `play.getstuffdone.software`, linked from the
+project page at `getstuffdone.software`. It is guest-only: `TEMPORAL_RESEARCHERS` is left
+unset there, because emails are not verified and anyone could type a researcher's address.
+It runs as a systemd user service with `TEMPORAL_WORKERS=3` and `TEMPORAL_MAX_GUESTS=8`,
+listening on 127.0.0.1 only, and a Cloudflare Tunnel (`cloudflared`) carries outside
+traffic to it, so no port is open on the server's network. The service files are in
+`deploy/`.
+
+The server runs a clone of this repo at the newest commit on the `live` branch. To
+update the website, push to `live` (`git push origin main:live`). Every 10 minutes
+`deploy/web.sh` checks the branch. If it has moved, the script checks out the new
+commit and runs the regression tests, and restarts the app only if they pass.
+Otherwise it stays on the old commit. A restart ends every game in progress, so pushing
+to `main` alone changes nothing on the website.
+
 ---
 
 ## Current results

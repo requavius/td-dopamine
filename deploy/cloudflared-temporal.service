@@ -1,0 +1,14 @@
+# The Cloudflare Tunnel from play.getstuffdone.software to temporal-web.service. Its
+# config, ~/.cloudflared/temporal-web.yml, names the tunnel and its credentials file
+# (kept on the server only) and sends play.getstuffdone.software to http://127.0.0.1:8010.
+[Unit]
+Description=Cloudflare Tunnel: play.getstuffdone.software to the temporal web app
+After=network-online.target temporal-web.service
+
+[Service]
+ExecStart=%h/.local/bin/cloudflared --no-autoupdate tunnel --config %h/.cloudflared/temporal-web.yml run
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=default.target
