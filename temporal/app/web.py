@@ -16,6 +16,7 @@ passes requests through to.
 """
 
 import argparse
+import hashlib
 import io
 import json
 import os
@@ -423,9 +424,20 @@ class Settings(Token):
     settings: dict
 
 
+# The page with each /static/ link tagged by a hash of its file, so a deploy changes the
+# URLs and no cache (Cloudflare's, a browser's) serves the old scripts with the new page.
+def _versioned(page):
+    def tag(m):
+        f = STATIC / m.group(1)
+        return m.group(0) if not f.is_file() else \
+            f'"/static/{m.group(1)}?v={hashlib.sha256(f.read_bytes()).hexdigest()[:12]}"'
+    return re.sub(r'"/static/([^"?]+)"', tag, page.read_text())
+
+
 @api.get("/")
 def index():
-    return FileResponse(PAGE)
+    return Response(_versioned(PAGE), media_type="text/html; charset=utf-8",
+                    headers={"Cache-Control": "no-cache"})
 
 
 # Get Stuff Done (another project on this domain) keeps its two pages at these addresses.
@@ -465,7 +477,7 @@ def me(request: Request):
     email = researcher_of(request)
     return {"admin": email is not None, "email": email, "collect": COLLECT,
             "consent_version": CONSENT_VERSION, "access": bool(ACCESS_TEAM),
-            "taskboard": bool(TASKBOARD)}
+            "taskboard": bool(TASKBOARD), "panel": PANEL or email is not None}
 
 
 # Cloudflare Access guards this path: reaching it means the sign-in worked.

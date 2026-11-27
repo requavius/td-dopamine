@@ -73,3 +73,24 @@ def test_local_admin_only_from_this_machine(monkeypatch):
     assert web.researcher_of(Req(host="203.0.113.9")) is None
     # Through a tunnel the request also arrives from this machine, but Cloudflare marks it.
     assert web.researcher_of(Req(host="127.0.0.1", headers={"cf-connecting-ip": "203.0.113.9"})) is None
+
+
+def test_the_panel_opens_fit_and_configuration_to_guests_but_not_data(monkeypatch):
+    monkeypatch.setattr(web, "PANEL", True)
+    guest = web.me(Req())
+    assert guest["panel"] and not guest["admin"]
+    data = web.open_session(web.Open(), Req())
+    _, app = web._sessions[data["token"]]
+    assert data["panel"] and not data["saved"]
+    web.settings(web.Settings(token=data["token"], settings={"target": 0.6}))
+    app.on_close()
+    with pytest.raises(web.HTTPException):
+        web.data(Req())
+    monkeypatch.setattr(web, "PANEL", False)
+    assert not web.me(Req())["panel"]
+
+
+def test_the_page_tags_its_scripts_so_no_cache_serves_old_ones():
+    html = web.index().body.decode()
+    assert '/static/dash/app.js?v=' in html and '/static/dash/app.css?v=' in html
+    assert '"/static/dash/app.js"' not in html

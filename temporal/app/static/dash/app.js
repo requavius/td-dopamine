@@ -41,13 +41,14 @@ function paintIcons(root = document) {
 }
 
 const App = {
-  me: { admin: false, email: null, collect: false, consent_version: 0, taskboard: false },
+  me: { admin: false, email: null, collect: false, consent_version: 0, taskboard: false, panel: false },
   view: null,
   hooks: {},        // view name -> function called each time it is shown
   session: null,    // the last payload of the open play session, for Model and Settings
   onSession: [],    // called with each new payload
 };
-const RESEARCH = new Set(["data", "results", "model", "settings"]);
+const RESEARCH = new Set(["data", "results"]);   // researchers only
+const PANEL = new Set(["model", "settings"]);     // researchers, or everyone with TEMPORAL_PANEL
 const TITLES = { overview: "Overview", play: "Task", about: "Data & consent", generate: "Simulations",
                  data: "Data", results: "Results", model: "Fit", settings: "Task configuration", locked: "Restricted" };
 
@@ -56,7 +57,7 @@ function route() {
   let view = TITLES[name] ? name : "overview";
   if (view === "results" && !App.me.taskboard) view = "overview"; // results live on a local install
   const want = view;
-  if (RESEARCH.has(view) && !App.me.admin) view = "locked";
+  if ((RESEARCH.has(view) && !App.me.admin) || (PANEL.has(view) && !App.me.panel)) view = "locked";
   App.view = view;
   for (const s of $$("[data-page]")) s.hidden = s.dataset.page !== view;
   for (const a of $$(".nav-item[data-view]")) {
@@ -91,7 +92,8 @@ App.onSession.push(showSessionNeeds);
 async function loadMe() {
   try { App.me = { ...App.me, ...(await call("/api/me")) }; } catch (e) {}
   const me = App.me;
-  $("#nav-research").hidden = !me.admin;
+  $("#nav-research").hidden = !(me.admin || me.panel);
+  $("#nav-data").hidden = !me.admin;
   $("#nav-results").hidden = !me.taskboard;
   $("#signin").hidden = me.admin || !me.access;
   $("#signout").hidden = !me.admin || !me.access;

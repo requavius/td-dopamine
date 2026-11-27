@@ -1,8 +1,9 @@
 # The public site (getstuffdone.software): the task, open to guests, with the controller on
-# for new players, and the Research views for researchers signed in through Cloudflare
-# Access. It runs the game only: data is generated on people's own computers. A systemd
-# user service on the server: copy to ~/.config/systemd/user/. It listens on 127.0.0.1
-# only; cloudflared-temporal.service carries outside traffic to it.
+# for new players, Fit and Task configuration for every player (their own session only),
+# and Data for researchers signed in through Cloudflare Access. It runs the game only:
+# data is generated on people's own computers. A systemd user service on the server: copy
+# to ~/.config/systemd/user/. It listens on 127.0.0.1 only; cloudflared-temporal.service
+# carries outside traffic to it.
 #
 # ~/.config/temporal/web.env (kept on the server, not in the repo) sets
 # TEMPORAL_RESEARCHERS, TEMPORAL_ACCESS_TEAM and TEMPORAL_ACCESS_AUD, and once the
@@ -13,7 +14,7 @@ After=network-online.target
 
 [Service]
 WorkingDirectory=%h/temporal-web
-Environment=TEMPORAL_DATA=%h/temporal-web-data TEMPORAL_COLLECT=0 TEMPORAL_PANEL=0
+Environment=TEMPORAL_DATA=%h/temporal-web-data TEMPORAL_COLLECT=0 TEMPORAL_PANEL=1
 Environment=TEMPORAL_WORKERS=3 TEMPORAL_MAX_GUESTS=8 PYTHONUNBUFFERED=1
 Environment=TEMPORAL_CONTROLLER=1
 EnvironmentFile=-%h/.config/temporal/web.env

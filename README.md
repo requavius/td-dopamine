@@ -934,8 +934,10 @@ How the web version behaves:
 - **Plans and fits run in one process pool** shared by all players.
 - **Fit and Task configuration** show the session open in Task (its settings, the fit, the
   controller, the export, and the switch for the live accumulator). Researchers see them,
-  or everyone with `TEMPORAL_PANEL=1`. Switching views doesn't end the session, but a
-  decision's clock keeps running while another view is up.
+  or everyone with `TEMPORAL_PANEL=1`, which the public site sets: a guest's changes and
+  fits act on their own session only, and nothing of theirs is saved. Data stays
+  researchers only. Switching views doesn't end the session, but a decision's clock keeps
+  running while another view is up.
 - **The live accumulator** (`app/live.py`) shows what the model predicts for the start or
   redo decision on screen, and on the web, for the question on screen too: the accumulator
   that builds toward giving up on it (`persistence.py`), with one bound, drift
