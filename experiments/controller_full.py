@@ -119,26 +119,18 @@ Claims, fixed before the four-controller run (2026-10-29), paired on person, at 
     python -m experiments.controller_full --replot
 """
 import argparse
-import contextlib
-import copy
 import dataclasses
 import random
 
 import numpy as np
 import pandas as pd
-from scipy.interpolate import CubicSpline
-from scipy.optimize import minimize
 from scipy.stats import qmc
 
-from temporal import fastlik
-from temporal.controller import (DRAWS, MIN_ROWS, MU_GRID, REDO, REDO_END, SCHEDULED, STAGE_LEVELS,
+from temporal.controller import (REDO, REDO_END, SCHEDULED, STAGE_LEVELS,
                                  Controller,
                                  Environment,
-                                 Estimate, InfoController, Update,
-                                 apply, decided_rows, estimate_patience, logdet, measured)
+                                 InfoController, apply, logdet, measured)
 from temporal.model import accumulator as acc
-from temporal.model import persistence
-from temporal.model.accumulator import snap_value
 from temporal.model.params import UserParams
 from temporal.model.questions import Ratings, synthetic_type_diffs
 
@@ -146,7 +138,10 @@ from . import recovery_lhc
 from .common import Quiet, _design_args, design, out_dir, run_pool, save_conditions, se
 from .gamma_profile import CACHE_CAP, GridShadow
 from .misspecification import PersonConstants
-from .recovery_lhc import BOUNDS, G_FINE, NAMES, Person, span
+from .recovery_lhc import G_FINE, NAMES, Person, span
+from temporal.planning import (BOUND_STEP, DRAW_HI, DRAW_LO, H_G, PRIOR_MEAN,  # noqa: F401
+                               PRIOR_SDS, STEPS, FullInfoController, History, RolloutBound,
+                               _hessian, info_table, information, marginal)
 
 # The run lasts until the last checkpoint. The seed differs from recovery_lhc's (20261028).
 D = design("controller_full", people=128, seed=20261029, checkpoints=(100, 200, 300),
@@ -166,13 +161,6 @@ _END_96 = (SCHEDULED + tuple(e for e in REDO if e.feedback)
            + tuple(dataclasses.replace(e, end_feedback=True) for e in REDO_END))
 END_SETTINGS = tuple(dataclasses.replace(e, stage_amt=n) for n in STAGE_LEVELS for e in _END_96)
 
-PRIOR_MEAN = np.array([0.8, 0.8, 0.85, 1.5, 0.2])  # f, k, γ, BOUND, T0
-PRIOR_SDS = np.array([0.5, 0.5, 0.1, 0.3, 0.15])
-DRAW_LO = np.array([0.05, 0.05, 0.5, 0.8, 0.0])
-DRAW_HI = np.array([2.5, 2.5, 0.99, 2.5, 0.5])
-H_G = 0.02         # γ step for ∂v/∂γ in a rollout
-BOUND_STEP = 0.05  # rollout bounds are snapped to this, so their draw tables are reused
-STEPS = np.array([0.01, 0.01, 0.005, 0.01, 0.005])
 ENGAGE_HORIZON = 50  # ticks per engagement rollout: time away plays out slowly
 FOUR_ARMS = ("random_return", "engage", "info_fkg")
 
@@ -182,257 +170,6 @@ def people():
     lo = np.array([r[0] for r in RANGES.values()])
     hi = np.array([r[1] for r in RANGES.values()])
     return [dict(zip(RANGES, row)) for row in lo + unit * (hi - lo)]
-
-
-class RolloutBound:
-    """Decisions at a bound of the rollout's own, drawn from the closed-form likelihood.
-
-    Inside `with self(bound):` accumulator._sampler builds its draw table from
-    fastlik.outcome_probs instead of a pyddm solution, and the give-up process uses the same
-    bound. Tables are cached per (f, k, value, cost, T0, bound) across plans."""
-
-    CAP = 5000  # tables kept, about 22 kB each
-
-    def __init__(self):
-        self.cache = {}
-
-    def _table(self, key, bound):
-        f, k, value, cost, t0 = key
-        drift = acc.initiation_drift(value, cost, f, k)
-        up, lo, und = fastlik.outcome_probs([drift], bound, t0, dt=acc.DT)
-        up, lo = up[0], lo[0]
-        t = np.arange(len(up)) * acc.DT  # bin starts; _draw adds a uniform within the bin
-        shift = t[-1] + 1
-        domain = np.concatenate([t, t + shift, [-1]])
-        probs = np.concatenate([up, lo, und])
-        probs = probs / probs.sum()
-        # Where an undecided draw ends up, with the lapses taken out (as _upper_after_deadline).
-        up0, _, und0 = fastlik.outcome_probs([drift], bound, t0, lapse=0.0, dt=acc.DT)
-        p_und = float(und0[0])
-        after = 0.5 if p_und < 1e-12 else float(
-            np.clip((acc._upper_eventually(drift) - up0.sum()) / p_und, 0.0, 1.0))
-        return domain, probs, shift, acc.DT, after
-
-    @contextlib.contextmanager
-    def __call__(self, bound):
-        saved = acc._sampler, acc.BOUND, persistence.BOUND
-        if len(self.cache) > self.CAP:
-            self.cache.clear()
-
-        def sampler(key):
-            k = (*key, bound)
-            if k not in self.cache:
-                self.cache[k] = self._table(key, bound)
-            return self.cache[k]
-        acc._sampler = sampler
-        acc.BOUND = persistence.BOUND = bound
-        try:
-            yield
-        finally:
-            acc._sampler, acc.BOUND, persistence.BOUND = saved
-
-
-# Fisher information of one decision about (μ, BOUND, T0), on MU_GRID: the six distinct
-# entries of the 3 × 3 matrix, each an array over MU_GRID.
-def info_table(bound, t0, h=(0.01, 0.01, 0.005)):
-    def probs(mu, b, t):
-        up, lo, und = fastlik.outcome_probs(mu, b, max(t, 0.0))
-        return np.concatenate([up, lo, und[:, None]], axis=1)
-    mid = probs(MU_GRID, bound, t0)
-    d = [(probs(MU_GRID + h[0], bound, t0) - probs(MU_GRID - h[0], bound, t0)) / (2 * h[0]),
-         (probs(MU_GRID, bound + h[1], t0) - probs(MU_GRID, bound - h[1], t0)) / (2 * h[1]),
-         (probs(MU_GRID, bound, t0 + h[2]) - probs(MU_GRID, bound, max(t0 - h[2], 0.0)))
-         / (h[2] + min(h[2], t0))]
-    w = 1.0 / np.maximum(mid, 1e-300)
-    return {(a, b): np.sum(d[a] * d[b] * w, axis=1) for a in range(3) for b in range(a, 3)}
-
-
-# Information about (f, k, γ, BOUND, T0) in decisions with value v, cost c and ∂v/∂γ vg.
-def information(v, c, vg, draw, table):
-    f, k = draw[0], draw[1]
-    mu = f * v - k * c
-    info = {key: np.interp(mu, MU_GRID, arr) for key, arr in table.items()}
-    a = np.stack([v, -c, f * vg])
-    M = np.zeros((5, 5))
-    M[:3, :3] = (a * info[0, 0]) @ a.T
-    M[:3, 3] = M[3, :3] = a @ info[0, 1]
-    M[:3, 4] = M[4, :3] = a @ info[0, 2]
-    M[3, 3], M[3, 4], M[4, 4] = info[1, 1].sum(), info[1, 2].sum(), info[2, 2].sum()
-    M[4, 3] = M[3, 4]
-    return M
-
-
-def _hessian(fn, x, steps=STEPS):
-    n = len(x)
-    H = np.zeros((n, n))
-    f0 = fn(x)
-    e = np.eye(n) * steps
-    for i in range(n):
-        H[i, i] = (fn(x + e[i]) - 2 * f0 + fn(x - e[i])) / steps[i] ** 2
-        for j in range(i):
-            H[i, j] = H[j, i] = (fn(x + e[i] + e[j]) - fn(x + e[i] - e[j]) - fn(x - e[i] + e[j])
-                                 + fn(x - e[i] - e[j])) / (4 * steps[i] * steps[j])
-    return H
-
-
-class History:
-    """Recorded decisions as arrays, with value at any γ from the shadow learners."""
-
-    def __init__(self, records, grid):
-        self.go = np.array([-1 if p["GO"] is None else p["GO"] for p in records])
-        self.rt = np.array([np.nan if p["RT"] is None else p["RT"] for p in records])
-        self.cost = np.array([p["cost"] for p in records], dtype=float)
-        vals = np.array([[sum(p["parts_by_g"][g]) for g in grid] for p in records])
-        self.value = CubicSpline(np.array(grid), vals.T, axis=0)
-
-    def nll(self, th):
-        mu = th[0] * self.value(th[2]) - th[1] * self.cost
-        return fastlik.neg_log_likelihood(self.go, self.rt, mu, th[3], th[4])
-
-
-class FullInfoController(InfoController):
-    """InfoController with γ, BOUND and T0 estimated, drawn and scored (module docstring).
-    `plan(state, shadow)`: `state` as measured, its records carrying `parts_by_g`;
-    `shadow` the replay learners, γ → {"theta", "slot", "set"} (GridShadow.shadow)."""
-
-    same_luck = False  # one seed per draw, shared by every setting
-    scored = "information about 5 parameters"
-
-    def __init__(self, grid=G_FINE, **kw):
-        super().__init__(**kw)
-        self.grid = tuple(grid)
-        self.map = None
-        self.cov = None
-        self.bounds = RolloutBound()
-        self.tables = {}
-
-    def plan(self, state, shadow):
-        self.replay = shadow
-        return super().plan(state, UserParams(f=0.8, k=0.8))
-
-    def _snap_g(self, g):
-        return min(self.grid, key=lambda x: abs(x - g))
-
-    def _fit(self, hist):
-        def loss(th):
-            return hist.nll(th) + 0.5 * float(np.sum(((th - PRIOR_MEAN) / PRIOR_SDS) ** 2))
-        starts = [PRIOR_MEAN] + ([self.map] if self.map is not None else [])
-        best = min((minimize(loss, s, method="L-BFGS-B", bounds=BOUNDS) for s in starts),
-                   key=lambda r: r.fun)
-        self.map = best.x
-        inner = np.clip(best.x, np.array([b[0] for b in BOUNDS]) + 2 * STEPS,
-                        np.array([b[1] for b in BOUNDS]) - 2 * STEPS)
-        try:
-            cov = np.linalg.inv(_hessian(loss, inner))
-            ok = np.all(np.linalg.eigvalsh(cov) > 0)
-        except np.linalg.LinAlgError:
-            ok = False
-        self.cov = cov if ok else np.diag(PRIOR_SDS ** 2)
-
-    def _table(self, bound, t0):
-        key = (round(bound / BOUND_STEP) * BOUND_STEP, round(t0, 2))
-        if key not in self.tables:
-            self.tables[key] = info_table(*key)
-        return self.tables[key]
-
-    # A rollout person for one draw: value weights and carried errors from the shadow
-    # learner nearest the draw's γ, and two more learners at γ ± H_G for ∂v/∂γ.
-    def _rollout(self, state, draw, env, patience, seed):
-        g = self._snap_g(draw[2])
-        lo, hi = self._snap_g(max(g - H_G, self.grid[0])), self._snap_g(min(g + H_G, self.grid[-1]))
-        own = self.replay[g]
-        st = copy.deepcopy(dataclasses.replace(
-            state, initiation_passages=[], first_passage=[], persistence=[],
-            theta=own["theta"].copy(), slot_delta=own["slot"], last_set_delta=own["set"]))
-        model = UserParams(f=snap_value(draw[0]), k=snap_value(draw[1]), g=g, a=0.05,
-                           patience=patience)
-        sim = GridShadow(model, (lo, hi), review_mode=env.review_mode,
-                         review_rate=env.review_rate, target_p=env.target_p,
-                         feedback=env.feedback, skips=True, return_skipped=env.return_skipped)
-        sim.state = st
-        apply(sim, env)  # end-of-set redos, their feedback and set length too
-        for x in (lo, hi):
-            sim.shadow[x].update(theta=self.replay[x]["theta"].copy(),
-                                 slot=self.replay[x]["slot"], set=self.replay[x]["set"])
-        random.seed(seed)
-        np.random.seed(seed)
-        e0, a0 = st.episodes, st.away
-        with self.bounds(round(draw[3] / BOUND_STEP) * BOUND_STEP):
-            for _ in range(self.info_horizon):
-                sim.tick()
-        in_task = 1.0 - (st.away - a0) / self.info_horizon
-        recs = st.initiation_passages + st.first_passage
-        if not recs:
-            return np.zeros((0,)), np.zeros((0,)), np.zeros((0,)), st.episodes - e0, in_task
-        v = np.array([p["value"] for p in recs])
-        c = np.array([p["cost"] for p in recs])
-        vg = np.array([(sum(p["parts_by_g"][hi]) - sum(p["parts_by_g"][lo])) / (hi - lo)
-                       for p in recs])
-        return v, c, vg, st.episodes - e0, in_task
-
-    # What one rollout earns a setting: here the rise in log det of the information.
-    def _score(self, base, v, c, vg, d, table, in_task):
-        return logdet(base + information(v, c, vg, d, table)) - logdet(base) if len(v) else 0.0
-
-    def _plan(self, state, params):
-        rows = decided_rows(state)
-        data = state.initiation_passages + state.first_passage
-        hist = History(data, self.grid) if data else None
-        if rows >= MIN_ROWS and (self.map is None or rows - self.rows_at_fit >= self.refit_every):
-            self._fit(hist)
-            self.rows_at_fit = rows
-        mean, cov = ((PRIOR_MEAN, np.diag(PRIOR_SDS ** 2)) if self.map is None
-                     else (self.map, self.cov))
-        draws = np.clip(self.np_rng.multivariate_normal(mean, cov, size=DRAWS), DRAW_LO, DRAW_HI)
-        patience, pnote = estimate_patience(state, mean[0], mean[1], float(mean[2]))
-        self.est = Estimate(float(mean[0]), float(mean[1]), rows=rows,
-                            raw=None if self.map is None else tuple(self.map),
-                            t0=float(mean[4]), patience=patience,
-                            note=("prior only" if self.map is None else
-                                  "MAP " + ", ".join(f"{n} {x:.2f}" for n, x in zip(NAMES, mean)))
-                            + "; " + pnote)
-
-        prior = np.diag(1.0 / PRIOR_SDS ** 2)
-        bases, tables = [], []
-        for d in draws:
-            table = self._table(d[3], d[4])
-            base = prior.copy()
-            if hist is not None:
-                v = hist.value(d[2])
-                vg = hist.value(d[2], 1)
-                base += information(v, hist.cost, vg, d, table)
-            bases.append(base)
-            tables.append(table)
-
-        seeds = [self.rng.randrange(2**31) for _ in draws] if self.same_luck else None
-        scores, sets = {}, {}
-        for env in self.candidates:
-            gains, started = [], []
-            for j, (d, base, table) in enumerate(zip(draws, bases, tables)):
-                seed = seeds[j] if seeds else self.rng.randrange(2**31)
-                v, c, vg, n_sets, in_task = self._rollout(state, d, env, patience, seed)
-                gains.append(self._score(base, v, c, vg, d, table, in_task))
-                started.append(n_sets)
-            scores[env], sets[env] = float(np.mean(gains)), float(np.mean(started))
-        floor = self.safety * max(sets.values())
-        chosen = max((e for e in self.candidates if sets[e] >= floor), key=scores.get)
-
-        previous = self.env
-        self.env = chosen
-        self.last_plan = len(state.initiation_passages)
-        update = Update(len(state.initiation_passages), self.est, previous, chosen,
-                        f"{self.scored} +{scores[chosen]:.2f} over {DRAWS} draws",
-                        scores)
-        self.log.append(update)
-        return update
-
-
-# Information about the parameters in `interest` once the others are unknown: the Schur
-# complement M_ii − M_in M_nn⁻¹ M_ni (as experiments.controller_all).
-def marginal(M, interest):
-    rest = [j for j in range(len(M)) if j not in interest]
-    i, n = np.ix_(interest, interest), np.ix_(interest, rest)
-    return M[i] - M[n] @ np.linalg.solve(M[np.ix_(rest, rest)], M[n].T)
 
 
 class FkgInfoController(FullInfoController):

@@ -33,7 +33,7 @@ model versions are in `RETIRED.md`.
 - [Terms used here](#terms-used-here)
 - [The model](#the-model)
 - [The controller](#the-controller-controllerpy)
-  - [The app's controller](#the-apps-controller-appcontroller-since-2026-10-29)
+  - [The app's controller](#the-apps-controller-appcontroller-since-2026-11-26)
 - [Human sessions](#human-sessions-temporalapp)
 - [Current results](#current-results)
   - [Reporting conventions](#reporting-conventions)
@@ -90,8 +90,9 @@ What has been shown, in simulation:
   measures `k` to 0.156 against 0.632 under reward planning, at no detectable cost in
   reward.
 
-Not yet shown: anything about a real person. The app's fit still holds γ at 0.9 and the
-bound at 1.5, and collecting data from other people is not approved yet.
+Not yet shown: anything about a real person. Since 2026-11-26 the app's controller fits γ
+and the bound with the rest, as `AllInfoController` does in simulation, but that version
+has not been measured, and collecting data from other people is not approved yet.
 
 ---
 
@@ -137,7 +138,7 @@ prediction beside each question and each start and redo decision in Task.
 | tick | one step of a simulation that measures engagement: a start decision in a session, or one chance to come back while away |
 | question-type task, single-`diff` task | the app's task, with question types rated per person; and the older task with one difficulty, which the recovery pipelines use |
 | shadow learners | TD learners that replay a person's rewards at other values of γ (or α), giving the value each decision would have had |
-| `Controller`, `InfoController`, `AppController` | the controllers that plan for reward and plan to measure `f` and `k`, and the app's: `InfoController` over every setting the app has, since 2026-10-29 |
+| `Controller`, `InfoController`, `AppController` | the controllers that plan for reward and plan to measure `f` and `k`, and the app's: since 2026-11-26 `AllInfoController`'s six-parameter fit and score over every setting the app has (`planning.py`); from 2026-10-29 `FkAppController`, `InfoController` over those settings |
 | engagement maximizer, information planning | the two planners of "Four controllers" (`experiments/controller_full.py`): the setting that keeps a person in the task for the most ticks, and the one that would most sharpen `f`, `k` and γ. Both fit all five parameters |
 | ticks in the task | the share of ticks a person spends in a session rather than away: 1 − time away |
 | λ | the share of `BOUND` a person keeps on a redo prompt under a countdown; fitted by the app |
@@ -490,10 +491,12 @@ needs no parameters of its own.
 
 How well the fit recovers the parameters is under "Current results".
 
-**What the app fits today.** The controller's estimate and the interface's "fit my
-parameters" fit `(f, k, T0)` with pyddm, with γ held at 0.9 and `BOUND` at 1.5, and
-`InfoController` plans with those values. Fitting γ and the bound in the app is not built
-yet ("Next steps").
+**What the app fits today.** Since 2026-11-26 the app's controller fits `f`, `k`, γ,
+`BOUND`, `T0` and λ together, by MAP with the closed-form likelihood and
+`AllInfoController`'s priors ("The app's controller"). A decision's value at any γ comes
+from shadow learners that the session runs on the person's own rewards
+(`app/shadows.py`). The Fit view's closed-form refit still fits `(f, k, T0, λ)` with γ at
+0.9 and `BOUND` at 1.5, for comparison.
 
 ### Why the model is built this way
 
@@ -559,9 +562,10 @@ available for comparison. `value_at_choice_point` is still `V(0)`, the state bei
 This is what the project is for: using the estimated parameters to adjust the task so the
 person keeps engaging and keeps being challenged. There are two controllers. `Controller`
 plans for reward. `InfoController` plans to measure `f` and `k`, and every simulated
-controller result here is one of these two. The app runs `AppController`, which is
-`InfoController` over every setting the app has ("The app's controller"), since
-2026-10-29; until then it ran `InfoController`.
+controller result here is one of these two. The app runs `AppController`
+(`planning.py`, since 2026-11-26): `AllInfoController`'s six-parameter fit and score over
+every setting the app has ("The app's controller"). From 2026-10-29 it ran
+`FkAppController`, `InfoController` over those settings, and before that `InfoController`.
 
 ### What both controllers do
 
@@ -591,8 +595,9 @@ worth less for someone who would skip most of it. Rollouts count ticks, not deci
 the time a person would spend away after stopping earns nothing in them.
 
 The app plans in a separate process, so play continues meanwhile. One `InfoController`
-plan takes about 0.9 s ("Code layout, tests and speed"), and one `AppController` plan
-over 1104 settings 6 to 7 s ("The app's controller").
+plan takes about 0.9 s ("Code layout, tests and speed"), and one `FkAppController` plan
+over 1104 settings took 6 to 7 s ("Before: `FkAppController`"). `AppController`'s plan
+time has not been measured with a script.
 
 Two settings are not levers. `reentry_cost` is left out because cheaper re-entry always
 wins, and since V4 it enters no recorded decision: it only sets how long a person stays
@@ -644,12 +649,45 @@ cost in directions the data has not covered yet.
   rule about engagement.
 - **No random probes.** It varies the setting because that is what it plans for.
 
-### The app's controller (`AppController`, since 2026-10-29)
+### The app's controller (`AppController`, since 2026-11-26)
+
+`AppController` (`planning.py`) brings the app up to the simulated controller that fits
+every parameter, `AllInfoController` ("Every parameter, every setting"):
+
+- **Six parameters.** `f`, `k`, γ, `BOUND`, `T0` and λ are fitted by MAP with the
+  closed-form likelihood, with `AllInfoController`'s priors (γ N(0.85, 0.1), `BOUND`
+  N(1.5, 0.3), λ N(0.7, 0.2)), once 40 decisions are decided; until then the prior is used.
+  A countdown decision is read at bound λ · `BOUND` and its own deadline.
+- **Value at any γ from the person's own rewards.** The session runs one shadow TD learner
+  per γ from 0.50 to 0.99 (`app/shadows.py`), each a copy of its own learner stepped
+  through the same updates at its own γ, and stamps every start and redo record with its
+  value at each γ (`parts_by_g`). The one at the app's γ, 0.9, reproduces the session's
+  values exactly (`tests/test_shadows.py`). Records made before 2026-11-26 have no parts:
+  they enter at their recorded value whatever γ is, so they inform the other parameters
+  but not γ.
+- **The score** is the rise in log det of the information about all six, as
+  `AllInfoController`'s. Each setting's rollouts start from the shadow learner nearest the
+  drawn γ and apply all of the setting, set length, score display and "repeats" included.
+- **The settings and the screening are `FkAppController`'s**: the 1104 below, every one
+  rolled out on the first 2 of the 6 draws, the 24 best above the safety floor on all 6,
+  all on the same seeds.
+- The Fit view shows the estimate and its posterior SDs, and each plan's record carries
+  them (`g`, `bound`, `sds`). `tests/test_app_planning.py` plays a session until a plan
+  runs in the worker and checks it reports all six.
+
+**Not measured.** Nothing shows yet how well `AppController` measures any parameter, keeps
+people engaged, or how long its plans take; the nearest evidence is `AllInfoController`'s
+over 132 settings without set length, score display or "repeats" ("Every parameter, every
+setting": γ RMSE 0.101 at 300 ticks, engagement held against `InfoController`). Like
+`AllInfoController`, it tends to hide feedback and move redos after the score, which is
+what measures γ.
+
+#### Before: `FkAppController` (2026-10-29 to 2026-11-26), and the closed-form fit
 
 *`python -m experiments.app_checks` · results 2026-10-31, under V5, in `results/app_checks/`*
 
-`AppController` (`controller.py`) is `InfoController` with every setting of the app whose
-effect the model describes, and with redo prompts under a countdown read as such.
+`FkAppController` (`controller.py`) is `InfoController` with every setting of the app
+whose effect the model describes, and with redo prompts under a countdown read as such.
 
 - **1104 settings** (`APP_CANDIDATES`): 6 targets × 4 set lengths (2, 4, 6, 8 questions)
   × score shown or hidden × 23. The 23 are `InfoController`'s 14 scheduled-review settings
@@ -663,7 +701,7 @@ effect the model describes, and with redo prompts under a countdown read as such
   read at bound λ · `BOUND` and its own deadline, one that ran out as censored there. λ
   has a prior N(0.7, 0.2) (`LAM_PRIOR`, as `experiments/controller_all.py`), so with no
   countdown in the record it stays at 0.7. `f` and `k` are shrunk toward the prior as
-  `InfoController`'s are. The app's "fit my parameters" uses the same fit.
+  `InfoController`'s are. The Fit view's closed-form refit uses the same fit.
 - **The score** is the rise in log det of the information about `f` and `k` with λ a
   nuisance (the Schur complement of the `(f, k, λ)` information; Ds-optimal design). With
   no decision timed it is `InfoController`'s score exactly (`tests/test_app_controller.py`).
@@ -693,8 +731,8 @@ feedback throughout, so they are the V4 numbers exactly:
   11.5 s of it the fit. In the app a fresh planning process returned the first plan in
   4.9 s.
 
-**Not measured.** Nothing shows yet whether `AppController` measures `f` or `k` better
-than `InfoController`, or keeps people engaged as well. The nearest test is
+**Not measured.** Nothing showed whether `FkAppController` measured `f` or `k` better
+than `InfoController`, or kept people engaged as well. The nearest test is
 `AllInfoController` ("Every parameter, every setting": six fitted parameters, 132 settings
 without set length or score, scored on all six). Against `InfoController` it kept people
 engaged and measured λ, and measured `k` no better. Three of its levers are new to the model since 2026-10-29 and have no
@@ -2699,9 +2737,9 @@ probed runs).
 
 **The app and the human data**
 
-- **The app's controller is not measured.** `AppController` chooses among 1104 settings,
-  and nothing shows yet that it measures `f` and `k` as well as `InfoController` did or
-  keeps people engaged as well ("The app's controller").
+- **The app's controller is not measured.** `AppController` fits all six parameters and
+  chooses among 1104 settings, and nothing shows yet how well it measures them or keeps
+  people engaged; the evidence is its simulated counterpart's ("The app's controller").
 - **λ rests on its prior when countdowns are rare.** With few timed prompts the fit keeps
   λ near 0.7, so those prompts are read at a bound that may not be the person's. How much
   that moves `f` and `k` has not been measured.
@@ -2759,8 +2797,9 @@ probed runs).
 ### Then: close the loop
 
 8. **Improve the controller.** From 2026-10-11 to 2026-10-29 the app ran `InfoController`,
-   and since then `AppController`, the same score over every setting the app has, which is
-   not measured yet ("The app's controller"). `InfoController` measures `k` far better
+   then `FkAppController`, the same score over every setting the app has, and since
+   2026-11-26 `AppController`, `AllInfoController`'s six-parameter fit and score over those
+   settings, which is not measured yet ("The app's controller"). `InfoController` measures `k` far better
    than reward planning (RMSE 0.156 against 0.632 over 300 ticks; the paired test fixed in
    advance passes at 2.26 SE) at no detectable cost in reward, and `f` no worse
    ("Measuring costs no detectable reward"). What remains:
@@ -2796,8 +2835,9 @@ probed runs).
    - **The stage count has no model channel.** Set length and the score display became
      levers on 2026-10-29 ("The app's controller"); whether showing the count matters, and
      how, waits on the literature.
-   - **Measure `AppController`**: against `InfoController`, paired on person and seed, for
-     `f` and `k` error, λ, and P(start), with recovery of the new levers first.
+   - **Measure `AppController`**: against `AllInfoController` and `InfoController`,
+     paired on person and seed, for every parameter's error and P(start), with recovery of
+     the new levers first, and its plan time.
    - **Plan with fitted γ and bound.** Built and compared on 2026-10-28 ("Planning with
      fitted γ and bound"): it kept people engaged better but did not measure `f`, `k` or γ
      better at 300 ticks. With all six parameters and the countdown and feedback as
@@ -2816,8 +2856,8 @@ probed runs).
      decisions and cost no `k`, but did not measure γ better in 300 ticks, where most people
      reach one or two hidden blocks. What is left: blocks over a longer run (or shorter
      blocks). The app has had the end-of-set screen and its redo prompts since 2026-10-28.
-     Its controller, `AppController` since 2026-10-29, can choose end-of-set redos, but it
-     does not switch feedback on a block schedule.
+     Its controller (`AppController`) can choose end-of-set redos, but it does not switch
+     feedback on a block schedule.
 9. **Online re-estimation.** Parameters drift within a session with fatigue, mood and
    boredom, so the controller must track them rather than fit once.
 10. **Choices between activities, from the dashboard.** The task now runs inside a
@@ -3094,10 +3134,14 @@ temporal/
   fastlik.py        the accumulator's likelihood in closed form, checked against pyddm
   recovery.py       data generation and recovery pipelines, including persistence and patience
   controller.py     Controller (plans for reward), InfoController (plans to measure f and k)
-                    and AppController (the app's: InfoController's score over 1104 settings)
+                    and FkAppController (the app's until 2026-11-26)
+  planning.py       planning with every parameter fitted: GridShadow, FullInfoController,
+                    AllInfoController, and AppController (the app's since 2026-11-26)
   plots.py          recovery figures
   app/              the playable task
     session.py        the rules of a session, shared by both frontends
+    shadows.py        shadow TD learners: each decision's value at every γ, for the fit
+    record.py         a record in readable form, for the Data view
     store.py          the record on disk: append-only log, snapshot, saved controller
     desktop.py        the Tk window
     web.py            the same session served to a browser; static/index.html draws it

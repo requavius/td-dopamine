@@ -16,12 +16,7 @@ from ..controller import PRIOR
 from ..inference import LAM_PRIOR
 from ..model.accumulator import BOUND, DT, SIGMA, T_DUR, initiation_drift, solution
 from ..model.params import PATIENCE
-from ..model.persistence import conditions, log_density, log_survival, quit_drift
-
-try:  # the give-up discount (V5): a question's worth discounted to when it lands
-    from ..model.persistence import lands_in
-except ImportError:
-    lands_in = None
+from ..model.persistence import conditions, lands_in, log_density, log_survival, quit_drift
 
 BIN = 0.05  # seconds per point of the RT densities sent to the frontend
 
@@ -69,8 +64,8 @@ def model_view(session, decision):
 
 # The question on screen: the accumulator that builds toward giving up on it (persistence.py).
 # One bound, at BOUND; drift k·cost − f·value, from the question's value and cost as the
-# persistence fit computes them (with the give-up discount, worth discounted by γ 0.9 to
-# when it lands); time in units of the person's patience. Answering ends it, so an answer
+# persistence fit computes them (worth discounted by γ to when it lands); time in units
+# of the person's patience. Answering ends it, so an answer
 # is a time it never got to.
 GAMMA = 0.9
 QUESTION_SECONDS = 60.0  # how far ahead the give-up density is drawn, at most
@@ -81,9 +76,10 @@ def question_view(session):
     f, k, _, _, note = current_estimate(session)
     est = getattr(session.controller, "est", None)
     patience = float(getattr(est, "patience", None) or PATIENCE)
-    # The question's value and cost as the persistence fit computes them.
-    args = (rec["p"], rec["stage_amt"], rec.get("delta") or 0.0)
-    value, cost = conditions(*args, GAMMA ** lands_in(rec)) if lands_in else conditions(*args)
+    # The question's value and cost as the persistence fit computes them, worth discounted
+    # by γ to when it lands: the controller's estimate of γ once it has one.
+    g = getattr(est, "g", None) or GAMMA
+    value, cost = conditions(rec["p"], rec["stage_amt"], rec.get("delta") or 0.0, g ** lands_in(rec))
     value, cost = float(value), float(cost)
     mu = float(quit_drift(f, k, value, cost))
     p_ever = 1.0 if mu > 0 else float(np.exp(2 * mu * BOUND / SIGMA**2))

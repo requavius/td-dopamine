@@ -8,7 +8,7 @@ import numpy as np
 import pytest
 
 from temporal.app.web import Root, WebApp
-from temporal.controller import AppController
+from temporal.planning import AppController
 
 
 @pytest.fixture

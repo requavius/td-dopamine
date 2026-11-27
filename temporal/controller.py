@@ -102,6 +102,9 @@ class Estimate:
     patience: float = PATIENCE  # seconds per unit of model time while on a question
     t0: float = 0.0             # non-decision time; it shifts RTs, so planning ignores it
     lam: float = LAM_PRIOR[0]   # share of BOUND kept under a redo countdown (AppController)
+    g: float = None             # discount factor, when fitted (planning.AppController)
+    bound: float = None         # decision bound, when fitted
+    sds: tuple = None           # posterior SDs of (f, k, γ, BOUND, T0, λ), when fitted
 
 
 def decided_rows(state):
@@ -510,8 +513,10 @@ def fk_logdet(m):
     return logdet(m[:2, :2] - np.outer(m[:2, 2], m[:2, 2]) / m[2, 2])
 
 
-class AppController(InfoController):
-    """The controller the app runs: InfoController over APP_CANDIDATES, countdown-aware.
+class FkAppController(InfoController):
+    """The controller the app ran from 2026-10-29 to 2026-11-26 (planning.AppController
+    replaced it): InfoController over APP_CANDIDATES, countdown-aware, with γ and BOUND
+    held at 0.9 and 1.5.
 
     - The estimate is fitted in closed form, with λ (`estimate_closed_form`).
     - A setting's score is the rise in log det of the information about (f, k) with λ a
@@ -629,8 +634,9 @@ class AppController(InfoController):
 
 
 # Entry point for a separate process (the app plans off the UI thread).
-def plan_in_worker(controller, state, params):
-    update = controller.plan(state, params)
+# `shadow`: the session's shadow learners (app/shadows.py), for a planner that fits γ.
+def plan_in_worker(controller, state, params, shadow=None):
+    update = controller.plan(state, params) if shadow is None else controller.plan(state, shadow)
     return controller, update
 
 

@@ -232,6 +232,7 @@ function updatePanel(data) {
   $("#now").textContent = data.now;
   $("#controller").textContent = data.controller;
   $("#fit").textContent = data.fit || "no fit yet";
+  renderEstimate(data.estimate);
   $("#fit-button").disabled = data.fitting;
   showModel(data.model);
 }
@@ -245,6 +246,19 @@ function bindSetting(input) {
   });
 }
 $$("[data-set]").forEach(bindSetting);
+
+// The controller's six-parameter estimate (planning.AppController): MAP and posterior SD.
+const PARAM_ROLE = { f: "reward sensitivity", k: "effort cost", "γ": "discount factor", bound: "decision bound",
+                     T0: "non-decision time (s)", "λ": "bound kept under a redo deadline" };
+function renderEstimate(e) {
+  if (!e) return;
+  $("#est-kind").textContent = e.fitted ? `MAP from ${e.rows} decisions` : `prior (fit starts at 40 decisions; ${e.rows} so far)`;
+  $("#est-kind").className = "Label " + (e.fitted ? "success" : "attention");
+  $("#est-table").innerHTML = `<tr><th>Parameter</th><th>Role</th><th class="num">Estimate</th><th class="num">Posterior SD</th></tr>`
+    + e.params.map(p => `<tr><td><code>${esc(p.name)}</code></td><td class="muted">${esc(PARAM_ROLE[p.name] || "")}</td>
+      <td class="num">${p.mean.toFixed(3)}</td><td class="num">${p.sd == null ? "" : p.sd.toFixed(3)}</td></tr>`).join("");
+  $("#est-note").textContent = e.note;
+}
 
 // What each lever is set to now, in words.
 const LEVER_NOW = {

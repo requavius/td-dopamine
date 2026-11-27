@@ -72,6 +72,8 @@
           <tr><th>Parameter</th><th>Role</th><th>Identified from</th></tr>
           <tr><td>Reward sensitivity <code>f</code></td><td>Gain on expected value <i>V</i> in the drift rate</td><td class="muted">Start and redo decisions: choice and RT</td></tr>
           <tr><td>Effort cost <code>k</code></td><td>Gain on anticipated effort <i>C</i> in the drift rate</td><td class="muted">Start and redo decisions: choice and RT</td></tr>
+          <tr><td>Discount factor <code>γ</code></td><td>Weight on delayed reward in the learned value <i>V</i></td><td class="muted">Start and redo decisions, through <i>V</i> at each γ</td></tr>
+          <tr><td>Decision bound</td><td>Evidence required to commit to a choice</td><td class="muted">RT distributions</td></tr>
           <tr><td>Non-decision time <code>T0</code></td><td>Encoding and motor time added to each RT</td><td class="muted">RT distributions</td></tr>
           <tr><td>Bound scaling <code>λ</code></td><td>Fraction of the decision bound kept under a redo countdown</td><td class="muted">Timed redo prompts</td></tr>
           <tr><td>Patience</td><td>Time scale of the quit process (s per unit of model time)</td><td class="muted">Time on each question; skips observed, answers censored</td></tr>
@@ -81,20 +83,22 @@
         <div class="Box-header"><span data-icon="info"></span><h3>Model</h3></div>
         <div class="Box-body prose">
           <p>Each start or redo decision is modeled as a two-boundary diffusion with drift <i>v</i> = <i>f</i>·<i>V</i> − <i>k</i>·<i>C</i>,
-          noise σ = 0.7, bound 1.5 and a 7 s deadline, all fixed so that <i>f</i> and <i>k</i> stay identified.
-          <i>V</i> is learned by temporal-difference learning (γ = 0.9, α = 0.05); the prediction error from the
-          preceding set enters <i>V</i> at weight 1, so outcome history shifts the next decision without extra
-          parameters. Decisions past the deadline are kept as undecided trials rather than dropped, which would
+          noise σ = 0.7 (fixed, as it sets the scale) and a 7 s deadline. <i>V</i> is learned by
+          temporal-difference learning (α = 0.05); the prediction error from the preceding set enters <i>V</i>
+          at weight 1, so outcome history shifts the next decision without extra parameters. Decisions past the deadline are kept as undecided trials rather than dropped, which would
           bias the drift upward.</p>
           <p>Giving up on a question is a single-boundary diffusion toward quitting with drift
           <i>k</i>·<i>C</i> − <i>f</i>·<i>V</i>, fitted as a Wald (inverse Gaussian) process with answers
           right-censored.</p>
-          <p style="margin:0">Adaptive design: every 5 start decisions a controller refits <i>f</i>, <i>k</i>,
-          <i>T0</i> and <i>λ</i> and chooses among 1,104 task configurations (difficulty target, set length, score
-          display, feedback, review schedule, redo prompts, countdown) the one with the greatest expected Fisher
-          information about <i>f</i> and <i>k</i>, with <i>λ</i> as a nuisance parameter. Only configurations whose
-          simulated subjects start at least half as many sets as under the best one are eligible. The
-          controller's own performance has not been evaluated yet.</p>
+          <p style="margin:0">Adaptive design: every 5 start decisions a controller fits <i>f</i>, <i>k</i>,
+          <i>γ</i>, the bound, <i>T0</i> and <i>λ</i> by maximum a posteriori in closed form, with a decision's
+          value at any <i>γ</i> taken from 50 shadow TD learners (γ 0.50 to 0.99) run on the subject's own
+          rewards. It then chooses among 1,104 task configurations (difficulty target, set length, score display,
+          feedback, review schedule, redo prompts, countdown) the one with the greatest expected Fisher
+          information about all six parameters. Only configurations whose simulated subjects start at least half
+          as many sets as under the best one are eligible. Its simulated counterpart (over 132 configurations)
+          measured γ to an RMSE of 0.10 in 300 ticks; this version, and any human estimate, have not been
+          evaluated.</p>
         </div>
       </div>
     </section>
@@ -286,8 +290,14 @@
         <button class="btn btn-sm" id="fit-button"><span data-icon="beaker"></span>Refit</button>
         <button class="btn btn-sm" id="export"><span data-icon="download"></span>Export record (CSV)</button></div>
       <div data-needs-session>
+        <div class="Box">
+          <div class="Box-header"><h3>Controller estimate</h3><span class="spacer"></span><span class="Label" id="est-kind"></span></div>
+          <table class="data" id="est-table"><tr><td class="muted">The controller has not planned yet: turn on Adaptive design
+            under Task configuration, or play until its first plan.</td></tr></table>
+          <div class="Box-row note-text" id="est-note"></div>
+        </div>
         <div class="grid-2">
-          <div class="Box"><div class="Box-header"><h3>Estimate</h3></div><pre class="code" id="fit">no fit yet</pre></div>
+          <div class="Box"><div class="Box-header"><h3>Closed-form refit (γ 0.9, bound 1.5)</h3></div><pre class="code" id="fit">no fit yet</pre></div>
           <div class="Box"><div class="Box-header"><h3>Controller</h3></div>
             <div class="Box-body"><p id="controller" style="margin:0"></p><p class="muted" id="now" style="margin:8px 0 0"></p></div></div>
         </div>

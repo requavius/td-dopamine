@@ -255,8 +255,20 @@ class WebApp(Session):
                        controller=self.controller_text(), fit=self.fit_result,
                        fitting=self._fit_future is not None, model=self.live_model(),
                        levers=[{"name": n, "label": label, "about": about}
-                               for n, (label, about, _) in LEVERS.items()])
+                               for n, (label, about, _) in LEVERS.items()],
+                       estimate=self.estimate_view())
         return out
+
+    # The controller's estimate of all six parameters, with posterior SDs, for Fit.
+    def estimate_view(self):
+        est = getattr(self.controller, "est", None)
+        if est is None or est.g is None:
+            return None
+        names = ("f", "k", "γ", "bound", "T0", "λ")
+        means = (est.f, est.k, est.g, est.bound, est.t0, est.lam)
+        return {"rows": est.rows, "fitted": est.raw is not None, "note": est.note,
+                "params": [{"name": n, "mean": m, "sd": (est.sds or (None,) * 6)[i]}
+                           for i, (n, m) in enumerate(zip(names, means))]}
 
     # The live accumulator: the question on screen (giving up on it), else the last decision.
     def live_model(self):

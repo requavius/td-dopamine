@@ -52,7 +52,7 @@ from scipy.optimize import differential_evolution, minimize
 from scipy.stats import qmc
 
 from temporal import fastlik
-from temporal.inference import T0_BOUNDS
+from temporal.planning import BOUNDS, G_FINE, NAMES  # noqa: F401  (moved; imported back)
 from temporal.model import accumulator as acc
 
 from .common import Quiet, _design_args, design, out_dir, run_pool, save_conditions, se
@@ -66,7 +66,6 @@ OUT = out_dir(D.out)
 HIST = out_dir(f"{D.out}/histories")
 N_PEOPLE = D.people
 RANGES = D.ranges
-G_FINE = tuple(round(0.50 + 0.01 * i, 2) for i in range(50))  # 0.50 to 0.99
 SEED = D.seed
 
 
@@ -105,8 +104,6 @@ def _simulate(i):
 
 # ---------------------------------------------------------------- stage 2: fit
 
-NAMES = ("f", "k", "g", "bound", "t0")
-BOUNDS = [(0.0, 3.0), (0.0, 3.0), (0.5, 0.99), (0.5, 3.0), T0_BOUNDS]
 STEPS = np.array([0.01, 0.01, 0.005, 0.01, 0.005])  # finite-difference steps
 APP = {"g": 0.9, "bound": acc.BOUND}  # what the current pipeline pins
 

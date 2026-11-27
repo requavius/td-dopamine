@@ -1,11 +1,11 @@
-"""The app's controller (controller.AppController) and the model settings it chooses."""
+"""The app's controller (controller.FkAppController) and the model settings it chooses."""
 import io
 from contextlib import redirect_stderr
 
 import numpy as np
 import pytest
 
-from temporal.controller import (APP_CANDIDATES, AppController, Environment, fisher, measured,
+from temporal.controller import (APP_CANDIDATES, FkAppController, Environment, fisher, measured,
                                  run)
 from temporal.inference import fit_closed_form
 from temporal.model.params import UserParams
@@ -45,7 +45,7 @@ def test_untimed_information_is_info_controllers():
     sim = run(UserParams(f=0.8, k=0.8), env=Environment(0.45, 0.0, True, False, True),
               n_decisions=30, seed=7)
     ps = sim.state.initiation_passages + sim.state.first_passage
-    m = AppController().information(ps, 0.8, 0.8, 0.7)
+    m = FkAppController().information(ps, 0.8, 0.8, 0.7)
     assert np.allclose(m[:2, :2], fisher(ps, 0.8, 0.8)) and not m[:2, 2].any()
 
 
@@ -53,7 +53,7 @@ def test_a_plan_chooses_one_of_its_settings():
     env = Environment(0.45, 0.0, True, False, True, pressure=True, countdown=2.0)
     sim = run(UserParams(f=0.8, k=0.8, pressure=0.6), env=env, n_decisions=40, seed=8)
     some = APP_CANDIDATES[::23] + APP_CANDIDATES[15:23]  # one of each kind of setting
-    ctl = AppController(candidates=some, finalists=4, seed=8, known=(0.8, 0.8, 0.6))
+    ctl = FkAppController(candidates=some, finalists=4, seed=8, known=(0.8, 0.8, 0.6))
     with redirect_stderr(io.StringIO()):
         update = ctl.plan(measured(sim.state, sim.ratings) if sim.ratings else sim.state,
                           UserParams(f=0.0, k=0.0))

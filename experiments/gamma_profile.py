@@ -38,17 +38,14 @@ import random
 import numpy as np
 import pandas as pd
 
-from temporal.controller import Environment, InfoController, apply, measured
+from temporal.controller import Environment, InfoController, apply
 from temporal.inference import CONDITIONS, build_sample, passages_to_frame
 from temporal.model import accumulator as acc
-from temporal.model.conditions import carried_delta
 from temporal.model.params import UserParams
 from temporal.model.questions import Ratings, synthetic_type_diffs
-from temporal.model.simulation import Simulation
-from temporal.model.competence import success_prob
-from temporal.model.value import ACHIEVEMENT_SCALE, V, late_reward, slot_reward, value_of_stage
 
 from .common import Quiet, _design_args, design, out_dir, run_pool, save_conditions
+from temporal.planning import GridShadow  # noqa: E402,F401  (moved to the package; imported back)
 
 D = design("gamma_profile", people=((0.8, 0.8), (1.2, 0.4), (0.6, 1.2)),
            true_g=(0.7, 0.8, 0.9, 0.95), reps=5, decisions=300,
@@ -65,128 +62,6 @@ LR_95 = 1.92  # half the chi-square(1) 95% point
 # prompts, which are offered only with feedback on.
 BLOCK_ENV = Environment(target_p=0.6, review_rate=0.0, feedback=True, return_skipped=False,
                         redo_prompts=True)
-
-
-class GridShadow(Simulation):
-    """The person learns at their own γ and α; one shadow TD learner per grid γ, at the
-    app's α, runs on the rewards the model assumes. Every start and redo record gets
-    `v_by_g`, its value under each grid γ, and `parts_by_g`, that value's two parts before
-    snapping: (V(0), carried error) at a start, (slot share, carried error) at a redo.
-
-    With `reward="achievement"` the shadows are paid exactly what the person is. With
-    another reward the person learns from it, and the shadows are paid the achievement
-    reward, as the app would compute it."""
-
-    def __init__(self, params, grid, **kw):
-        super().__init__(params, **kw)
-        self.grid = grid
-        self.shadow = {g: {"theta": np.zeros_like(self.state.theta), "slot": 0.0,
-                           "set": 0.0, "deltas": []} for g in grid}
-        self.model_credited = 0.0
-
-    def _V0(self, g):
-        own, self.state.theta = self.state.theta, self.shadow[g]["theta"]
-        v = V(self.state, 0)
-        self.state.theta = own
-        return v
-
-    def step_stage(self, s, reward=0.0):
-        delta = super().step_stage(s, reward)
-        if self.reward != "achievement":
-            reward, self.model_credited = slot_reward(
-                self.state, self.achievement_so_far, self.model_credited, self.feedback,
-                s == self.state.stage_amt - 1)
-        for g, sh in self.shadow.items():
-            own, self.state.theta = self.state.theta, sh["theta"]
-            sh["slot"] = value_of_stage(self.state, UserParams(f=1.0, k=1.0, g=g), s, reward)
-            sh["theta"], self.state.theta = self.state.theta, own
-            sh["deltas"].append(sh["slot"])
-        return delta
-
-    def run_episode(self):
-        for sh in self.shadow.values():
-            sh["deltas"] = []
-        self.model_credited = 0.0
-        abandoned = self.state.abandoned
-        out = super().run_episode()
-        for sh in self.shadow.values():
-            sh["set"] = 0.0 if self.state.abandoned > abandoned else float(sum(sh["deltas"]))
-        return out
-
-    def initiate(self):
-        parts = {g: (self._V0(g), carried_delta(sh["set"])) for g, sh in self.shadow.items()}
-        out = super().initiate()
-        rec = self.state.initiation_passages[-1]
-        rec["parts_by_g"] = parts
-        rec["v_by_g"] = {g: acc.snap_value(v0 + d) for g, (v0, d) in parts.items()}
-        return out
-
-    def _redoes(self, s, item):
-        n = self.state.stage_amt
-        parts = {g: ((1.0 / n) * g ** (n - 1 - s), carried_delta(sh["slot"]))
-                 for g, sh in self.shadow.items()}
-        out = super()._redoes(s, item)
-        rec = self.state.first_passage[-1]
-        rec["parts_by_g"] = parts
-        rec["v_by_g"] = {g: acc.snap_value(a + d) for g, (a, d) in parts.items()}
-        return out
-
-    # An end-of-set redo whose outcome is shown (`end_feedback`) lands its reward on the
-    # set's last step, and the error adds to the set's; each shadow takes the same, at its
-    # own γ and the app's α, paid the achievement reward as the app would compute it.
-    def _extra_question(self, item, set_delta):
-        p_item = success_prob(self.state, item)
-        self._at_end = True
-        try:
-            landed = super()._extra_question(item, set_delta)
-        finally:
-            self._at_end = False
-        if landed:
-            n = self.state.stage_amt
-            reward = landed if self.reward == "achievement" else ACHIEVEMENT_SCALE * (1.0 - p_item) / n
-            for g, sh in self.shadow.items():
-                own, self.state.theta = self.state.theta, sh["theta"]
-                sh["deltas"].append(late_reward(self.state, UserParams(f=1.0, k=1.0, g=g),
-                                                n - 1, reward))
-                sh["theta"], self.state.theta = self.state.theta, own
-        return landed
-
-    # Every question worked on records its carried error under each grid γ, `delta_by_g`,
-    # as start and redo records carry their value: mid-set the error from the slot just
-    # left (none at the first slot), on the end-of-set screen the set's error so far.
-    _at_end = False
-
-    def _gives_up(self, item, p_true, review, lands_in=0):
-        if self._at_end:
-            carried = {g: float(sum(sh["deltas"])) for g, sh in self.shadow.items()}
-        else:
-            carried = {g: (sh["deltas"][-1] if sh["deltas"] else 0.0)
-                       for g, sh in self.shadow.items()}
-        out = super()._gives_up(item, p_true, review, lands_in)
-        self.state.persistence[-1]["delta_by_g"] = carried
-        return out
-
-    # An end-of-set redo: the undiscounted slot share, and each shadow's error for the set.
-    def _redoes_at_end(self, item, set_delta):
-        n = self.state.stage_amt
-        parts = {g: (1.0 / n, carried_delta(float(sum(sh["deltas"]))))
-                 for g, sh in self.shadow.items()}
-        out = super()._redoes_at_end(item, set_delta)
-        rec = self.state.first_passage[-1]
-        rec["parts_by_g"] = parts
-        rec["v_by_g"] = {g: acc.snap_value(a + d) for g, (a, d) in parts.items()}
-        return out
-
-    # What the app holds: value from the γ = 0.9 learner, not the person's own.
-    def app_view(self, ratings):
-        view = measured(self.state, ratings)
-        sh = self.shadow[APP_G]
-        view.theta = sh["theta"].copy()
-        view.slot_delta, view.last_set_delta = sh["slot"], sh["set"]
-        view.initiation_passages = [dict(p, value=p["v_by_g"][APP_G])
-                                    for p in self.state.initiation_passages]
-        view.first_passage = [dict(p, value=p["v_by_g"][APP_G]) for p in self.state.first_passage]
-        return view
 
 
 # The app's task for one person. The defaults are this experiment's design; the options

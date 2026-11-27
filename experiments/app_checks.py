@@ -1,4 +1,4 @@
-"""Three checks on what the app's controller (controller.AppController) relies on.
+"""Three checks on what the app's controller (controller.FkAppController) relies on.
 
 Question-type task (`controller.run`), skips on, no controller unless said. Current model
 (V5): γ 0.9, BOUND 1.5, SIGMA 0.7, ACHIEVEMENT_SCALE 4, continuing bootstrap, T_DUR 7.0 s.
@@ -11,7 +11,7 @@ Question-type task (`controller.run`), skips on, no controller unless said. Curr
     lam    λ by the closed-form fit, with a 3 s countdown on every redo prompt. f 0.9, k 0.7,
            λ 0.4, 0.6, 0.8 and 1.0, 2 seeds, 150 start decisions plus their redo decisions,
            the same setting. The fit holds γ and BOUND at the truth, as the app's does.
-    plan   seconds per AppController plan over its 1104 settings, after 80 start decisions
+    plan   seconds per FkAppController plan over its 1104 settings, after 80 start decisions
            of the `lam` setting at λ 0.6 (seed 2): the first plan with empty caches, then
            two more. Machine-dependent; run on its own, after the pool.
 
@@ -28,7 +28,7 @@ import numpy as np
 import pandas as pd
 
 from temporal import fastlik
-from temporal.controller import APP_CANDIDATES, AppController, Environment, run
+from temporal.controller import APP_CANDIDATES, FkAppController, Environment, run
 from temporal.inference import decision_arrays, fit, fit_closed_form, passages_to_frame
 from temporal.model import accumulator as acc
 from temporal.model.params import UserParams
@@ -76,7 +76,7 @@ def plan_times():
     with contextlib.redirect_stderr(io.StringIO()):
         sim = run(UserParams(f=0.9, k=0.7, pressure=0.6), env=TIMED_ENV, n_decisions=80, seed=2)
     acc.clear_caches()
-    ctl = AppController(seed=3)
+    ctl = FkAppController(seed=3)
     out = []
     for i in range(3):
         t = time.perf_counter()

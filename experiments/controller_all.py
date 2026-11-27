@@ -61,8 +61,6 @@ Claims, fixed before the ds run (2026-10-29), paired on person, at 300 ticks:
     python -m experiments.controller_all --replot
 """
 import argparse
-import copy
-import dataclasses
 import random
 
 import numpy as np
@@ -70,21 +68,22 @@ import pandas as pd
 from scipy.optimize import differential_evolution, minimize
 
 from temporal import fastlik
-from temporal.controller import (DRAWS, MIN_ROWS, MU_GRID, SCHEDULED, TARGETS, Environment,
-                                 Estimate, Update, apply, decided_rows, estimate_patience,
-                                 logdet, measured)
+from temporal.controller import (SCHEDULED, TARGETS, Environment,
+                                 apply, logdet, measured)
 from temporal.model import accumulator as acc
-from temporal.model.accumulator import snap_value
 from temporal.model.params import UserParams
 from temporal.model.questions import Ratings, synthetic_type_diffs
 
 from . import controller_full as full
 from .common import Quiet, _design_args, design, out_dir, run_pool, save_conditions, se
-from .controller_full import (BOUND_STEP, H_G, PRIOR_MEAN, PRIOR_SDS, FullInfoController,
-                              History, _hessian, _records_until)
+from .controller_full import (_records_until)
 from .gamma_profile import CACHE_CAP, GridShadow
 from .misspecification import PersonConstants
-from .recovery_lhc import BOUNDS, G_FINE, NAMES, Person, span
+from .recovery_lhc import G_FINE, NAMES, Person, span
+from temporal import planning
+from temporal.planning import (BOUNDS6, DRAW_HI6, DRAW_LO6, LAM_STEP, NAMES6,  # noqa: F401
+                               PRIOR_MEAN6, PRIOR_SDS6, STEPS6, Decisions, History6, _deadlines,
+                               info_table_at, marginal)
 
 D = design("controller_all", people=full.N_PEOPLE, seed=full.SEED, lam_seed=20261033,
            lam_range=(0.4, 1.0), checkpoints=full.CHECKPOINTS, countdowns=(2.0, 3.0, 5.0))
@@ -95,14 +94,6 @@ CHECKPOINTS = D.checkpoints
 N_TICKS = CHECKPOINTS[-1]
 COUNTDOWNS = tuple(D.countdowns)
 
-NAMES6 = (*NAMES, "lam")
-BOUNDS6 = [*BOUNDS, (0.2, 1.5)]
-PRIOR_MEAN6 = np.array([*PRIOR_MEAN, 0.7])
-PRIOR_SDS6 = np.array([*PRIOR_SDS, 0.2])
-DRAW_LO6 = np.array([*full.DRAW_LO, 0.2])
-DRAW_HI6 = np.array([*full.DRAW_HI, 1.2])
-STEPS6 = np.array([*full.STEPS, 0.01])
-LAM_STEP = 0.05  # rollout λ is snapped to this, so pressure.py's draw tables are reused
 
 # Redo prompts mid-set (feedback shown) or at the end of the set (hidden), each untimed or
 # under one of the countdowns.
@@ -112,202 +103,18 @@ REDO_ALL = tuple(Environment(t, 0.0, mid, False, True, not mid, c is not None,
 CANDIDATES_ALL = SCHEDULED + REDO_ALL
 
 
+class AllInfoController(planning.AllInfoController):
+    """temporal.planning.AllInfoController over this design's settings (its countdowns)."""
+
+    def __init__(self, candidates=CANDIDATES_ALL, **kw):
+        super().__init__(candidates=candidates, **kw)
+
+
 def people():
     lam = np.random.default_rng(D.lam_seed).uniform(*D.lam_range, N_PEOPLE)
     return [dict(p, lam=float(x)) for p, x in zip(full.people(), lam)]
 
 
-# Fisher information of one decision about (μ, b, T0) at deadline `t_dur`, on MU_GRID:
-# controller_full.info_table with the deadline free.
-def info_table(bound, t0, t_dur, h=(0.01, 0.01, 0.005)):
-    def probs(mu, b, t):
-        up, lo, und = fastlik.outcome_probs(mu, b, max(t, 0.0), t_dur=t_dur)
-        return np.concatenate([up, lo, und[:, None]], axis=1)
-    mid = probs(MU_GRID, bound, t0)
-    d = [(probs(MU_GRID + h[0], bound, t0) - probs(MU_GRID - h[0], bound, t0)) / (2 * h[0]),
-         (probs(MU_GRID, bound + h[1], t0) - probs(MU_GRID, bound - h[1], t0)) / (2 * h[1]),
-         (probs(MU_GRID, bound, t0 + h[2]) - probs(MU_GRID, bound, max(t0 - h[2], 0.0)))
-         / (h[2] + min(h[2], t0))]
-    w = 1.0 / np.maximum(mid, 1e-300)
-    return {(a, b): np.sum(d[a] * d[b] * w, axis=1) for a in range(3) for b in range(a, 3)}
-
-
-class Decisions:
-    """Decisions as arrays for the information score: value, cost, ∂v/∂γ, and each one's
-    countdown in seconds (NaN for none)."""
-
-    def __init__(self, v, c, vg, deadline):
-        self.v, self.c, self.vg = (np.asarray(x, float) for x in (v, c, vg))
-        self.deadline = np.asarray(deadline, float)
-
-    def __len__(self):
-        return len(self.v)
-
-
-def _deadlines(records):
-    return np.array([p.get("deadline", np.nan) for p in records], dtype=float)
-
-
-class History6(History):
-    """controller_full.History with countdown decisions read at λ · BOUND and their own
-    deadline. θ = (f, k, γ, BOUND, T0, λ)."""
-
-    def __init__(self, records, grid):
-        super().__init__(records, grid)
-        self.deadline = _deadlines(records)
-        self.timed = ~np.isnan(self.deadline)
-        self.t_dur = np.where(self.timed, self.deadline, acc.T_DUR)
-
-    def nll(self, th):
-        mu = th[0] * self.value(th[2]) - th[1] * self.cost
-        bound = th[3] * np.where(self.timed, th[5], 1.0)
-        return fastlik.neg_log_likelihood(self.go, self.rt, mu, bound, th[4], t_dur=self.t_dur)
-
-
-class AllInfoController(FullInfoController):
-    """FullInfoController over six parameters and CANDIDATES_ALL (module docstring)."""
-
-    def __init__(self, candidates=CANDIDATES_ALL, **kw):
-        super().__init__(candidates=candidates, **kw)
-
-    def _fit(self, hist):
-        def loss(th):
-            return hist.nll(th) + 0.5 * float(np.sum(((th - PRIOR_MEAN6) / PRIOR_SDS6) ** 2))
-        starts = [PRIOR_MEAN6] + ([self.map] if self.map is not None else [])
-        best = min((minimize(loss, s, method="L-BFGS-B", bounds=BOUNDS6) for s in starts),
-                   key=lambda r: r.fun)
-        self.map = best.x
-        inner = np.clip(best.x, np.array([b[0] for b in BOUNDS6]) + 2 * STEPS6,
-                        np.array([b[1] for b in BOUNDS6]) - 2 * STEPS6)
-        try:
-            cov = np.linalg.inv(_hessian(loss, inner, STEPS6))
-            ok = np.all(np.linalg.eigvalsh(cov) > 0)
-        except np.linalg.LinAlgError:
-            ok = False
-        self.cov = cov if ok else np.diag(PRIOR_SDS6 ** 2)
-
-    def _table(self, bound, t0, t_dur=acc.T_DUR):
-        key = (round(bound / BOUND_STEP) * BOUND_STEP, round(t0, 2), t_dur)
-        if key not in self.tables:
-            self.tables[key] = info_table(*key)
-        return self.tables[key]
-
-    # Information about (f, k, γ, BOUND, T0, λ) in `dec` for one draw.
-    def information(self, dec, draw):
-        f, k, bound, t0, lam = draw[0], draw[1], draw[3], draw[4], draw[5]
-        M = np.zeros((6, 6))
-        if not len(dec):
-            return M
-        mu = f * dec.v - k * dec.c
-        timed = ~np.isnan(dec.deadline)
-        n = len(dec)
-        J = np.zeros((n, 3, 6))  # d(μ, b, T0) / dθ for each decision
-        J[:, 0, 0], J[:, 0, 1], J[:, 0, 2] = dec.v, -dec.c, f * dec.vg
-        J[:, 1, 3] = np.where(timed, lam, 1.0)
-        J[:, 1, 5] = np.where(timed, bound, 0.0)
-        J[:, 2, 4] = 1.0
-        info = np.zeros((n, 3, 3))  # about (μ, b, T0), per decision
-        groups = [(~timed, bound, acc.T_DUR)] + [(dec.deadline == t, lam * bound, float(t))
-                                                 for t in np.unique(dec.deadline[timed])]
-        for rows, b, t_dur in groups:
-            if not rows.any():
-                continue
-            for (a, c), arr in self._table(b, t0, t_dur).items():
-                info[rows, a, c] = info[rows, c, a] = np.interp(mu[rows], MU_GRID, arr)
-        return np.einsum("nai,nab,nbj->ij", J, info, J)
-
-    # A rollout person for one draw, in `env`: controller_full's, with its own λ, and redos
-    # at the end of the set or under a countdown when `env` has them.
-    def _rollout(self, state, draw, env, patience, seed):
-        g = self._snap_g(draw[2])
-        lo, hi = self._snap_g(max(g - H_G, self.grid[0])), self._snap_g(min(g + H_G, self.grid[-1]))
-        own = self.replay[g]
-        st = copy.deepcopy(dataclasses.replace(
-            state, initiation_passages=[], first_passage=[], persistence=[],
-            theta=own["theta"].copy(), slot_delta=own["slot"], last_set_delta=own["set"]))
-        model = UserParams(f=snap_value(draw[0]), k=snap_value(draw[1]), g=g, a=0.05,
-                           patience=patience, pressure=round(draw[5] / LAM_STEP) * LAM_STEP)
-        sim = GridShadow(model, (lo, hi), review_mode=env.review_mode,
-                         review_rate=env.review_rate, target_p=env.target_p,
-                         feedback=env.feedback, skips=True, return_skipped=env.return_skipped,
-                         end_redos=env.end_redos, redo_deadline=env.redo_deadline)
-        sim.state = st
-        for x in (lo, hi):
-            sim.shadow[x].update(theta=self.replay[x]["theta"].copy(),
-                                 slot=self.replay[x]["slot"], set=self.replay[x]["set"])
-        random.seed(seed)
-        np.random.seed(seed)
-        e0 = st.episodes
-        with self.bounds(round(draw[3] / BOUND_STEP) * BOUND_STEP):
-            for _ in range(self.info_horizon):
-                sim.tick()
-        recs = st.initiation_passages + st.first_passage
-        vg = [(sum(p["parts_by_g"][hi]) - sum(p["parts_by_g"][lo])) / (hi - lo) for p in recs]
-        dec = Decisions([p["value"] for p in recs], [p["cost"] for p in recs], vg,
-                        _deadlines(recs))
-        return dec, st.episodes - e0
-
-    def _plan(self, state, params):
-        rows = decided_rows(state)
-        data = state.initiation_passages + state.first_passage
-        hist = History6(data, self.grid) if data else None
-        if rows >= MIN_ROWS and (self.map is None or rows - self.rows_at_fit >= self.refit_every):
-            self._fit(hist)
-            self.rows_at_fit = rows
-        mean, cov = ((PRIOR_MEAN6, np.diag(PRIOR_SDS6 ** 2)) if self.map is None
-                     else (self.map, self.cov))
-        draws = np.clip(self.np_rng.multivariate_normal(mean, cov, size=DRAWS), DRAW_LO6, DRAW_HI6)
-        patience, pnote = estimate_patience(state, mean[0], mean[1], float(mean[2]))
-        self.est = Estimate(float(mean[0]), float(mean[1]), rows=rows,
-                            raw=None if self.map is None else tuple(self.map),
-                            t0=float(mean[4]), patience=patience,
-                            note=("prior only" if self.map is None else
-                                  "MAP " + ", ".join(f"{n} {x:.2f}" for n, x in zip(NAMES6, mean)))
-                            + "; " + pnote)
-
-        prior = np.diag(1.0 / PRIOR_SDS6 ** 2)
-        bases = []
-        for d in draws:
-            base = prior.copy()
-            if hist is not None:
-                base += self.information(
-                    Decisions(hist.value(d[2]), hist.cost, hist.value(d[2], 1), hist.deadline), d)
-            bases.append(base)
-
-        scores, sets = {}, {}
-        for env in self.candidates:
-            gains, started = [], []
-            for d, base in zip(draws, bases):
-                dec, n_sets = self._rollout(state, d, env, patience, self.rng.randrange(2**31))
-                gains.append(self.gain(base, self.information(dec, d)) if len(dec) else 0.0)
-                started.append(n_sets)
-            scores[env], sets[env] = float(np.mean(gains)), float(np.mean(started))
-        floor = self.safety * max(sets.values())
-        chosen = max((e for e in self.candidates if sets[e] >= floor), key=scores.get)
-
-        previous = self.env
-        self.env = chosen
-        self.last_plan = len(state.initiation_passages)
-        update = Update(len(state.initiation_passages), self.est, previous, chosen,
-                        f"information about {self.scored} +{scores[chosen]:.2f} over {DRAWS} draws",
-                        scores)
-        self.log.append(update)
-        return update
-
-    scored = "6 parameters"
-
-    # What `add` (a setting's rollout) adds to `base` (prior and data so far): the rise in
-    # log det of the information about all six parameters.
-    def gain(self, base, add):
-        return logdet(base + add) - logdet(base)
-
-
-# Information about the parameters in `interest` once the others are unknown: the Schur
-# complement M_ii − M_in M_nn⁻¹ M_ni.
-def marginal(M, interest):
-    rest = [j for j in range(len(M)) if j not in interest]
-    i, n = np.ix_(interest, interest), np.ix_(interest, rest)
-    return M[i] - M[n] @ np.linalg.solve(M[np.ix_(rest, rest)], M[n].T)
 
 
 class DsInfoController(AllInfoController):

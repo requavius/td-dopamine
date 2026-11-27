@@ -14,8 +14,8 @@ from concurrent.futures import ProcessPoolExecutor
 
 import numpy as np
 
-from ..controller import (APP_CANDIDATES, REVIEW_LEVELS, STAGE_LEVELS, AppController,
-                          plan_in_worker)
+from ..controller import APP_CANDIDATES, REVIEW_LEVELS, STAGE_LEVELS, plan_in_worker
+from ..planning import AppController
 from ..inference import decision_arrays, fit_closed_form, passages_to_frame
 from ..model.accumulator import snap_cost, snap_value
 from ..model.competence import settle_skipped, update_ability
@@ -24,6 +24,7 @@ from ..model.params import ModelState, UserParams
 from ..model.persistence import fit_patience
 from ..model.questions import TYPES, Ratings, choose_type
 from ..model.value import ACHIEVEMENT_SCALE, late_reward, slot_reward, value_of_stage
+from .shadows import Shadows
 from .store import DATA_DIR, Store, closed_cleanly, state_from_dict, state_to_dict
 
 PLAN_EVERY = 5         # sets (start decisions) between controller plans
@@ -258,6 +259,9 @@ class Session:
                 # Answered: kept going at least that long. Skipped or left: gave up.
                 self.state.persistence.append(ev)
 
+        # One shadow TD learner per grid γ beside the session's own (shadows.py), saved with
+        # the snapshot; a record that has none starts them from its own θ.
+        self.shadows = Shadows.from_dict((saved or {}).get("shadows"), self.state.theta)
         self.sync_measurement()
         self._load_controller()
 
@@ -299,9 +303,9 @@ class Session:
         if failed:
             self.store.append({"node": "controller_reset", "session": self.session})
         if controller is not None and not isinstance(controller, AppController):
-            # A saved one from before 2026-10-29 (a reward controller, or InfoController
-            # over 96 settings): start the app's. Nothing is lost, its estimate is refit
-            # from the record.
+            # A saved one from before 2026-11-26 (a reward controller, InfoController over
+            # 96 settings, or the (f, k) app controller): start the app's. Nothing is lost,
+            # its estimate is refit from the record.
             self.store.append({"node": "controller_reset", "session": self.session})
             controller = None
         if controller is not None:
@@ -321,6 +325,7 @@ class Session:
             "session": self.session,
             "last_active": time.time(),
             "settings": self.settings(),
+            "shadows": self.shadows.to_dict(),
         })
 
     # Competence here is the measurement, not the simulator's corrected-question rule.
@@ -379,6 +384,7 @@ class Session:
         self.achievement = self.credited = 0.0  # earned this set, and how much has landed
         self.episode_deltas = []
         s.slot_delta = 0.0  # no slot precedes the first one
+        self.shadows.start_set()
         self.store.append({"node": "set_start", "session": self.session, "set": self.set_id,
                            "target": self.v_target.get(), "review_rate": self.v_review.get(),
                            "feedback": self.feedback_this_set,
@@ -593,6 +599,7 @@ class Session:
         self.state.rpe[self.s] = delta
         self.state.slot_delta = delta
         self.episode_deltas.append(delta)
+        self.shadows.land(self.state, self.s, reward, self.params.a)
 
     # A right redo after the score: what it earns lands as more reward on the set's last
     # step (value.late_reward), and the error carries into the next prompt and the next
@@ -605,6 +612,7 @@ class Session:
         delta = late_reward(self.state, self.params, n - 1, reward)
         self.episode_deltas.append(delta)
         self.state.slot_delta += delta
+        self.shadows.late(self.state, n - 1, reward, self.params.a)
         self.state.total_reward += 1.0 - p
         self.score += reward
         return reward
@@ -627,6 +635,7 @@ class Session:
         end = self.at_end
         slot = self.state.stage_amt - 1 if end else self.s
         value, cost = stage_conditions(self.state, self.params, slot, self.item)
+        parts = self.shadows.redo_parts(self.state, slot)  # the value at every grid γ
         # Under a countdown it closes undecided at the deadline, and they move on
         # (model/pressure.py): fitted as censored at bound λ·BOUND and that deadline.
         deadline = float(self.v_countdown.get()) or None
@@ -637,7 +646,7 @@ class Session:
             rec = {"node": "stage", "session": self.session, "set": self.set_id,
                    "value": snap_value(value), "cost": snap_cost(cost), "GO": go, "RT": rt,
                    "stage": self.s, "item": self.item, "timestep": self.state.t,
-                   "slot_delta": self.state.slot_delta}
+                   "slot_delta": self.state.slot_delta, "parts_by_g": parts}
             if deadline is not None:
                 rec["deadline"] = deadline
             if end:
@@ -680,6 +689,7 @@ class Session:
         # The error the score just produced is the whole set's, and it is what the first
         # redo prompt carries. A right redo adds what it earned (`land_late`).
         self.state.slot_delta = float(sum(self.episode_deltas))
+        self.shadows.score()
         offer = self.v_end_redos.get() and self.v_show_choice.get()
         self.end_misses = list(self.unseen) if offer else []
         # Other answers have moved the ratings since those misses, so a quick right answer
@@ -723,6 +733,7 @@ class Session:
         # How the set went against what was predicted of it, carried into the decision
         # to start another one. A set walked out of was never judged.
         s.last_set_delta = 0.0 if abandoned else float(sum(self.episode_deltas))
+        self.shadows.end_set(abandoned)
         if abandoned:
             s.abandoned += 1
         else:
@@ -741,6 +752,7 @@ class Session:
         s = self.state
         s.reentry_cost = round(self.v_cold.get(), 3)
         value = value_at_choice_point(s)
+        parts = self.shadows.start_parts(s)  # the value at every grid γ (shadows.py)
         base, effort = cost_components(s)
         self.screen = "start"
         self.refresh_stats()
@@ -756,7 +768,7 @@ class Session:
                    "last_episode_passed": s.last_episode_passed,
                    "last_achievement": s.last_achievement,
                    "last_review_load": s.last_review_load,
-                   "missed_count": len(s.missed), "timestep": s.t}
+                   "missed_count": len(s.missed), "timestep": s.t, "parts_by_g": parts}
             s.initiation_passages.append(rec)
             self.store.append(rec)
             s.t += 1
@@ -952,7 +964,8 @@ class Session:
         self.controller.candidates = self.allowed_candidates(self.controller.env)
         # Copy now: the worker pickles later, while this thread keeps logging.
         self._plan_future = self.executor().submit(
-            plan_in_worker, self.controller, copy.deepcopy(self.state), self.params)
+            plan_in_worker, self.controller, copy.deepcopy(self.state), self.params,
+            self.shadows.replay())
         self.root.after(200, self.check_plan)
 
     def check_plan(self):
@@ -985,13 +998,15 @@ class Session:
         self.v_forced.set("repeat" if env.forced else "continue")
         self.v_stages.set(env.stage_amt)  # these two from the next set
         self.v_show_score.set(env.show_score)
+        fitted = "" if est.g is None else f"γ {est.g:.2f}, bound {est.bound:.2f}, "
         self.controller_note = (
-            f"f {est.f:.2f}, k {est.k:.2f}, λ {est.lam:.2f}, patience {est.patience:.1f}s, "
+            f"f {est.f:.2f}, k {est.k:.2f}, {fitted}λ {est.lam:.2f}, patience {est.patience:.1f}s, "
             f"T0 {est.t0:.2f}s "
             f"from {est.rows} rows ({est.note}). Next: {env} -- {update.reason}.")
         self.store.save_controller(self.controller)
         self.store.append({"node": "controller", "session": self.session, "set": self.set_id,
-                           "rows": est.rows, "f": est.f, "k": est.k,
+                           "rows": est.rows, "f": est.f, "k": est.k, "g": est.g,
+                           "bound": est.bound, "sds": est.sds,
                            "patience": est.patience, "t0": est.t0, "note": est.note,
                            "target": env.target_p, "review_rate": env.review_rate,
                            "feedback_on": env.feedback, "return_skipped": env.return_skipped,
